@@ -1,0 +1,18 @@
+# FR-ELIG-01 through FR-ELIG-12 and FR-REC-03
+R01 HARD: WHEN offering.status != "ACTIVE" OR course.active != "YES" THEN REJECT COURSE_NOT_OFFERED;
+R02 HARD: WHEN NOT IN_WINDOW() THEN REJECT WINDOW_CLOSED;
+R03 HARD: WHEN offering.enrolled >= offering.capacity THEN WAITLIST SEATS_FULL;
+R04 HARD: WHEN NOT PREREQS_MET() THEN REJECT PREREQ_MISSING;
+R05 HARD: WHEN NOT COREQS_MET() THEN REJECT COREQ_MISSING;
+R06 HARD: WHEN COMPLETED(course.code MIN_GRADE policy.repeatGrade) OR ENROLLED(course.code) THEN REJECT ALREADY_TAKEN;
+R07 HARD: WHEN HAS_HOLD() THEN REJECT HOLD_ACTIVE;
+R08 HARD: WHEN course.level < student.min_level THEN REJECT LEVEL_NOT_ALLOWED;
+R09 HARD: WHEN student.credits_this_term + course.credits > policy.maxCredits THEN REJECT CREDIT_LIMIT;
+R10 HARD: WHEN student.cgpa < policy.lowCgpa AND student.credits_this_term + course.credits > policy.lowCgpaMaxCredits THEN ESCALATE LOW_CGPA_OVERLOAD "Advisor approval needed";
+R11 HARD: WHEN CLASHES() THEN REJECT TIME_CLASH;
+R12 HARD: WHEN course.type == "THESIS" AND (student.credits_completed < policy.thesisCredits OR student.cgpa < policy.thesisCgpa) THEN REJECT THESIS_GATE;
+R13 HARD: WHEN course.dept != student.dept AND course.type == "ELECTIVE" THEN ESCALATE CROSS_DEPT_CONSENT "Instructor consent";
+R14 RANK: WHEN student.remaining_electives > 0 AND course.type == "ELECTIVE" THEN BOOST 0.10;
+R15 HARD: WHEN course.applicability == "NONE" THEN REJECT PROGRAM_NOT_APPLICABLE;
+R16 SOFT: WHEN student.credits_this_term + course.credits < policy.minCredits THEN WARN BELOW_MIN_CREDITS;
+R17 HARD: WHEN course.consent == "YES" THEN ESCALATE INSTRUCTOR_CONSENT "Instructor consent";
