@@ -1,6 +1,8 @@
-# AI Course Registration Agent
+# Meridian · AI Course Registration Agent
 
-A Java 17+ prototype for Master's course registration. The REST API checks eligibility, reserves seats after confirmation, manages waitlists and review queues, and ranks eligible electives. The prototype uses synthetic data in embedded H2 and loads its 17 default policies from an ANTLR 4 rule file.
+Meridian is a browser workspace for graduate course registration. Students can explore the catalog, ask for course matches, check a plan, confirm enrollment, and track decisions. Staff use the same workspace for scoped reviews, policy versions, capacity changes, and audit history. The Java 17+ service uses synthetic data in embedded H2 and loads 17 default policies from an ANTLR 4 rule file.
+
+![Meridian student dashboard with registration summary, recommended courses, and current enrollments](docs/dashboard.webp)
 
 ## Run locally
 
@@ -8,10 +10,16 @@ Install Java 17 or later and Maven 3.9+.
 
 ```sh
 mvn clean verify
-java -jar target/registration-agent-1.0.0.jar
+java -jar target/registration-agent-1.0.0.jar --demo
 ```
 
-The API listens on `http://127.0.0.1:8080`. The first start seeds 110 synthetic students, accounts for five demo roles, and 28 courses in two demo terms. It writes generated bearer tokens to `data/demo-tokens.json`. The data directory is ignored by Git. Use PowerShell 7 for the examples below.
+Open `http://127.0.0.1:8080` and choose the **Graduate student · S001** demo profile. Find **Machine Learning** in the catalog, add it to your course plan, check eligibility, and review the submission before confirming. Open your account menu to switch between the student and staff examples below.
+
+The first start seeds 110 synthetic students, accounts for five demo roles, and 28 courses in two demo terms. It writes generated bearer tokens to `data/demo-tokens.json`. The data directory is ignored by Git. Start the JAR without `--demo` to use bearer-token sign-in only. The service binds to the local machine in both modes.
+
+### Call the REST API directly
+
+Use PowerShell 7 for these examples.
 
 ```powershell
 $base = 'http://127.0.0.1:8080'
@@ -54,6 +62,8 @@ Send `Authorization: Bearer <demo token>` and use `Content-Type: application/jso
 | GET /health | Public health status |
 | GET /api/session, /api/terms | Current principal and available terms |
 | GET /api/courses | `term`, `q`, `credits`, `day` (e.g. MON), `after`/`before` in minutes since midnight, `instructor`, `department`, `limit` |
+| GET /api/catalog | Same filters as courses, plus `offset`. Returns a page and the total result count. |
+| GET /api/offerings | `term` and comma-separated section `ids`. Returns section details by ID. |
 | POST /api/agent/resolve | `text`, `term`. Returns catalog matches, a confirmation requirement for fuzzy matches, or a no-match result. |
 | POST /api/check | `term`, `offerings` (course codes or section IDs), `student`, `allOrNone`. Evaluates and logs the result without changing enrollment. |
 | POST /api/registration/preview | Same request as check. Returns canonical section IDs, decisions and a single-use token. |

@@ -26,7 +26,9 @@ final class CourseLanguage {
         List<Listing> exact = offerings.stream().filter(item -> query.equals(normalized(item.title()))
             || query.equals(normalized(item.offering().code())) || query.equals(normalized(item.offering().id()))).toList();
         if (!exact.isEmpty()) return new Resolution(phrase, exact.size() == 1 ? "MATCH" : "CONFIRM_SELECTION", exact);
-        List<Listing> contains = offerings.stream().filter(item -> normalized(item.title()).contains(query)).limit(5).toList();
+        String topic = query.replaceFirst(" (?:courses|classes|electives)$", "");
+        List<Listing> contains = offerings.stream().filter(item -> normalized(item.title()).contains(topic)
+            || item.tags().stream().map(CourseLanguage::normalized).anyMatch(topic::equals)).limit(5).toList();
         if (!contains.isEmpty()) return new Resolution(phrase, "CONFIRM_SELECTION", contains);
 
         var similar = offerings.stream().map(item -> new Candidate(item,

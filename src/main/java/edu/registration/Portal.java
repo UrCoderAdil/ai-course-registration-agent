@@ -24,21 +24,25 @@ public final class Portal {
     private static final System.Logger LOG = System.getLogger(Portal.class.getName());
     private final RegistrationService service;
     private final AgentController agent;
+    private final BrowserPortal browser;
 
-    private Portal(RegistrationService service, AgentController agent) {
+    private Portal(RegistrationService service, AgentController agent, BrowserPortal browser) {
         this.service = service;
         this.agent = agent;
+        this.browser = browser;
     }
 
     /**
      * Bootstrap the local database, then run the loopback REST service or reseed and exit.
-     * @param args zero arguments or the single option --reseed
+     * @param args zero arguments or the single option --reseed or --demo
      * @throws IOException if the service cannot bind or the demo credentials cannot be written
      */
     public static void main(String[] args) throws IOException {
-        if (args.length > 1 || args.length == 1 && !args[0].equals("--reseed")) {
-            throw new IllegalArgumentException("Usage: java -jar registration-agent-1.0.0.jar [--reseed]");
+        if (args.length > 1 || args.length == 1 && !Set.of("--reseed", "--demo").contains(args[0])) {
+            throw new IllegalArgumentException("Usage: java -jar registration-agent-1.0.0.jar [--demo | --reseed]");
         }
+        boolean reseed = args.length == 1 && args[0].equals("--reseed");
+        boolean demo = args.length == 1 && args[0].equals("--demo");
         var environment = System.getenv();
         Clock clock = Clock.systemUTC();
         Settings settings = Settings.load();
@@ -48,7 +52,7 @@ public final class Portal {
         int port = Integer.parseInt(environment.getOrDefault("REGISTRATION_PORT", "8080"));
         var opened = H2Repository.open("jdbc:h2:file:" + data.resolve("registration").toString().replace('\\', '/'),
             environment.getOrDefault("REGISTRATION_DB_ADMIN", "sa"), environment.getOrDefault("REGISTRATION_DB_PASSWORD", ""),
-            clock.instant(), args.length == 1);
+            clock.instant(), reseed);
         try {
             if (!opened.newTokens().isEmpty()) {
                 Path keys = data.resolve("demo-tokens.json");
@@ -63,12 +67,13 @@ public final class Portal {
                 } finally { Files.deleteIfExists(temporary); }
                 System.out.println("Generated local demo tokens in " + keys);
             }
-            if (args.length == 1) {
+            if (reseed) {
                 opened.repository().close();
                 return;
             }
             var service = new RegistrationService(opened.repository(), settings, clock);
-            var portal = new Portal(service, new AgentController(service, model));
+            var portal = new Portal(service, new AgentController(service, model),
+                new BrowserPortal(demo ? data.resolve("demo-tokens.json") : null));
             HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 128);
             var workers = new ThreadPoolExecutor(24, 24, 0, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(256), new ThreadPoolExecutor.CallerRunsPolicy());
@@ -85,7 +90,7 @@ public final class Portal {
                 } finally { opened.repository().close(); }
             }, "registration-shutdown"));
             server.start();
-            System.out.println("Registration API listening on http://127.0.0.1:" + server.getAddress().getPort());
+            System.out.println("Meridian workspace listening on http://127.0.0.1:" + server.getAddress().getPort());
         } catch (IOException | RuntimeException error) {
             opened.repository().close();
             throw error;
@@ -94,6 +99,7 @@ public final class Portal {
 
     private void handle(HttpExchange exchange) throws IOException {
         try {
+            if (browser.serveAsset(exchange)) return;
             send(exchange, 200, route(exchange));
         } catch (RuleEngine.InvalidPolicy error) {
             send(exchange, 400, Map.of("code", "INVALID_REQUEST", "field", "source", "message", error.getMessage(),
@@ -111,7 +117,8 @@ public final class Portal {
         String path = exchange.getRequestURI().getPath();
         String key = method + " " + path;
         if (key.equals("GET /health")) return Map.of("status", "ok");
-        if (key.equals("GET /")) return Map.of("service", "AI Course Registration Agent", "phase", "A", "health", "/health", "session", "/api/session");
+        if (key.equals("GET /app-config")) return browser.config();
+        if (key.equals("POST /demo/session")) return browser.signIn(exchange, text(body(exchange), "profile"), service);
         if (!path.startsWith("/api/")) throw Fault.missing("route");
         String token = bearer(exchange);
         if (token == null) throw Fault.unauthenticated();
@@ -124,6 +131,8 @@ public final class Portal {
             case "GET /api/session" -> service.whoami(token);
             case "GET /api/terms" -> service.terms(token);
             case "GET /api/courses" -> service.search(token, term, filters(query, 20));
+            case "GET /api/catalog" -> service.catalog(token, term, filters(query, 12), Optional.ofNullable(number(query, "offset", 0, 10_000)).orElse(0));
+            case "GET /api/offerings" -> service.lookupOfferings(token, term, query.get("ids"));
             case "GET /api/recommend" -> service.recommend(token, student, term, filters(query, 5), Set.of());
             case "GET /api/status" -> service.status(token, student, term);
             case "GET /api/transcript" -> service.transcript(token, student);
