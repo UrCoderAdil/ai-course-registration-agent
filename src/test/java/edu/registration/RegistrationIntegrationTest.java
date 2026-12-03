@@ -192,6 +192,21 @@ class RegistrationIntegrationTest {
         assertTrue(score.confidence() > 0 && score.confidence() < 1);
     }
 
+    @Test void catalogPagesAndExactOfferingDetailsRespectTheSelectedTerm() {
+        String student = token("S001");
+        SearchFilter filter = new SearchFilter("", null, "", null, null, "", "", 9, false);
+        CatalogPage first = service.catalog(student, "DEMO", filter, 0);
+        CatalogPage second = service.catalog(student, "DEMO", filter, 9);
+        assertEquals(9, first.items().size());
+        assertEquals(first.total(), second.total());
+        assertTrue(second.items().stream().noneMatch(first.items()::contains));
+        assertEquals(List.of("CS545-DEMO-A"), service.lookupOfferings(student, "DEMO", "CS545-DEMO-A,CS501-NEXT-A,CS545-DEMO-A")
+            .stream().map(item -> item.offering().id()).toList());
+        verifyFault("INVALID_REQUEST", () -> service.lookupOfferings(student, "DEMO", "CS545"));
+        assertNotNull(service.status(token("S019"), null, "DEMO").registrationWindow());
+        assertTrue(Instant.parse(service.status(token("S019"), null, "DEMO").registrationWindow().opens()).isAfter(NOW));
+    }
+
     @Test void concurrentLastSeatAndTenSeatRacesNeverOverbook() throws Exception {
         assertRace("CS530", 1);
         service.capacity(token("D001"), "CS580-DEMO-A", 18);

@@ -1,5 +1,15 @@
 # Phase A architecture and CEP mapping
 
+## Browser workspace
+
+The Java server serves Meridian's HTML, CSS, scripts, fonts, and artwork from the same origin as the REST API. Browsers hold the active bearer token in per-tab session storage. The browser also keeps a per-account, per-student, per-term course plan in session storage. The server still checks the principal and issues a single-use confirmation token for enrollment and withdrawal. Token-only sign-in is available by default. The opt-in `--demo` mode adds same-origin, loopback sign-in for selected synthetic profiles.
+
+The browser loads paginated catalog results and requests specific sections when it needs registration labels or meeting times. It renders server-supplied course details, eligibility reasons, compatibility scores, and audit records. The dashboard's registration window follows the student's cohort.
+
+The campus banner is [campus.webp](../src/main/resources/web/campus.webp), generated with the built-in ImageGen tool. The prompt was:
+
+> Use case: product-mockup. Create a single wide landscape decorative dashboard cover photograph for Meridian, a premium graduate course planning application. Moody architectural editorial shot of a bold contemporary university library built from overlapping monolithic concrete and glass forms, bold rectilinear modernist silhouette, viewed from below, dark evergreen forest-green and deep charcoal monochrome, daylight gently breaking through fog behind the tallest buildings, glass surfaces holding subtle pale green highlights, fine film grain and richly tactile shadows. Arrange all recognizable architecture from center-right to far right, compact asymmetrical framing with a diagonal silhouette; make the leftmost 40 percent near-black forest green and featureless so white interface text can overlay it. Cinematic atmospheric high-end editorial photography, confident and quiet, straight architectural lines, camera 26 mm, expertly graded, no people, no typography, no text, no logos, no overlays, no graphics, no borders. Wide landscape 3:2 crop safe, main building vertically centered.
+
 ## Structure (C-01)
 
 ```mermaid

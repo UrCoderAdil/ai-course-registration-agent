@@ -268,7 +268,7 @@ final class RegistrationService {
                 }
                 Score score = scorer.score(data.student(), new StudentCourseScorer.Pair(evaluation, catalog));
                 if (filters.includeWeak() || !score.band().equals("WEAK")) ranked.add(new Recommendation(offering, course.title(),
-                    course.credits(), score, StudentCourseScorer.progress(evaluation.context())));
+                    course.credits(), score, StudentCourseScorer.progress(evaluation.context()), course.tags()));
             }
             ranked.sort(Comparator.comparingDouble((Recommendation item) -> item.compatibility().rawScore()).reversed()
                 .thenComparing(item -> item.offering().id()));
@@ -279,9 +279,28 @@ final class RegistrationService {
     }
 
     List<Listing> search(String token, String term, SearchFilter filters) {
+        return catalog(token, term, filters, 0).items();
+    }
+
+    CatalogPage catalog(String token, String term, SearchFilter filters, int offset) {
         return run(token, "SEARCH", (session, now) -> {
             session.term(required("term", term));
-            return listings(Eligibility.Catalog.load(session), term, filters).stream().limit(filters.limit()).toList();
+            List<Listing> matches = listings(Eligibility.Catalog.load(session), term, filters);
+            return new CatalogPage(matches.stream().skip(offset).limit(filters.limit()).toList(), matches.size(), offset, filters.limit());
+        });
+    }
+
+    List<Listing> lookupOfferings(String token, String term, String input) {
+        return run(token, "SEARCH", (session, now) -> {
+            session.term(required("term", term));
+            if (input == null || input.isBlank()) throw Fault.invalid("ids", "Enter comma-separated offering IDs.");
+            List<String> ids = Arrays.stream(input.split(",", -1)).distinct().toList();
+            if (ids.size() > 50 || ids.stream().anyMatch(id -> !id.matches("[A-Z]{2,8}[0-9]{3,4}-[A-Z0-9]{1,16}-[A-Z0-9]{1,8}"))) {
+                throw Fault.invalid("ids", "Supply up to 50 valid offering IDs.");
+            }
+            var catalog = Eligibility.Catalog.load(session);
+            return ids.stream().map(catalog.offerings()::get).filter(Objects::nonNull).filter(item -> item.term().equals(term))
+                .map(item -> toListing(item, catalog.courses().get(item.code()))).toList();
         });
     }
 
@@ -297,7 +316,7 @@ final class RegistrationService {
     AccountStatus status(String token, String student, String term) {
         return run(token, "STATUS", (session, now) -> {
             var data = session.student(student, STATUS);
-            session.term(required("term", term));
+            Term selectedTerm = session.term(required("term", term));
             var catalog = Eligibility.Catalog.load(session);
             List<Registration> items = data.registrations().stream().filter(registration -> registration.term().equals(term))
                 .sorted(Comparator.comparingLong(Registration::order)).toList();
@@ -310,7 +329,8 @@ final class RegistrationService {
             Set<String> ids = items.stream().map(Registration::id).collect(Collectors.toSet());
             List<Notice> notices = session.notices(data.student().id()).stream().filter(notice -> ids.contains(notice.registration()))
                 .sorted(Comparator.comparing(Notice::timestamp).reversed()).toList();
-            return new AccountStatus(items, Map.copyOf(positions), credits, notices);
+            Window window = selectedTerm.windows().getOrDefault(data.student().cohort(), selectedTerm.windows().get("*"));
+            return new AccountStatus(items, positions, credits, notices, window);
         });
     }
 
@@ -511,9 +531,12 @@ final class RegistrationService {
         return catalog.offerings().values().stream().filter(item -> item.term().equals(term) && item.status().equals("ACTIVE"))
             .sorted(Comparator.comparing(Offering::id)).map(item -> {
                 Course course = catalog.courses().get(item.code());
-                return course.active() && matches(item, course, filters)
-                    ? new Listing(item, course.title(), course.credits(), course.department(), course.tags(), course.description()) : null;
+                return course.active() && matches(item, course, filters) ? toListing(item, course) : null;
             }).filter(Objects::nonNull).toList();
+    }
+
+    private static Listing toListing(Offering item, Course course) {
+        return new Listing(item, course.title(), course.credits(), course.department(), course.tags(), course.description());
     }
 
     private static boolean matches(Offering offering, Course course, SearchFilter filter) {

@@ -150,7 +150,9 @@ final class Domain {
                  double boost, List<String> flags, String explanation) {
         Score { components = Map.copyOf(components); flags = List.copyOf(flags); }
     }
-    record Recommendation(Offering offering, String title, int credits, Score compatibility, String degreeProgress) {}
+    record Recommendation(Offering offering, String title, int credits, Score compatibility, String degreeProgress, Set<String> tags) {
+        Recommendation { tags = Set.copyOf(tags); }
+    }
     record Recommendations(List<Recommendation> results, String message, Map<Reason, Integer> blockers) {
         Recommendations { results = List.copyOf(results); blockers = Map.copyOf(blockers); }
     }
@@ -160,11 +162,20 @@ final class Domain {
     record SearchFilter(String query, Integer credits, String day, Integer after, Integer before,
                         String instructor, String department, int limit, boolean includeWeak) {}
     record Listing(Offering offering, String title, int credits, String department, Set<String> tags, String description) {}
+    record CatalogPage(List<Listing> items, int total, int offset, int limit) {
+        CatalogPage { items = List.copyOf(items); }
+    }
     record Summary(String confirmationToken, String expiresAt, String action, String student,
                    Request request, String registration, List<Decision> decisions) {}
     record Withdrawal(Decision decision, int promotions) {}
     record AccountStatus(List<Registration> registrations, Map<String, Integer> waitlistPositions,
-                         int credits, List<Notice> notifications) {}
+                         int credits, List<Notice> notifications, Window registrationWindow) {
+        AccountStatus {
+            registrations = List.copyOf(registrations);
+            waitlistPositions = Map.copyOf(waitlistPositions);
+            notifications = List.copyOf(notifications);
+        }
+    }
     record Resolution(String input, String status, List<Listing> matches) {}
 
     static final class Fault extends RuntimeException {
