@@ -1,0 +1,8 @@
+# Live enrollment-stream policy executed by the concurrent SectionAgentWorker threads (AgentRuntime).
+# Same ANTLR grammar as default.rules; the AST is interpreted against each telemetry event.
+R01 HARD: WHEN offering.status != "ACTIVE" THEN REJECT COURSE_NOT_OFFERED;
+R02 HARD: WHEN HAS_HOLD() THEN REJECT HOLD_ACTIVE;
+R03 HARD: WHEN student.credits_this_term + course.credits > policy.maxCredits THEN REJECT CREDIT_LIMIT;
+R04 HARD: WHEN student.cgpa < policy.lowCgpa AND student.credits_this_term + course.credits > policy.lowCgpaMaxCredits THEN ESCALATE LOW_CGPA_OVERLOAD "Advisor approval needed";
+R05 HARD: WHEN offering.enrolled >= offering.capacity THEN WAITLIST SEATS_FULL;
+R06 SOFT: WHEN student.credits_this_term + course.credits < policy.minCredits THEN WARN BELOW_MIN_CREDITS;
