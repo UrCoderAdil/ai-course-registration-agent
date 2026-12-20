@@ -33,10 +33,27 @@ final class Prerequisites {
         this.nextTerm = nextTerm;
     }
 
+    /**
+     * Recursively evaluates a prerequisite tree against the transcript.
+     *
+     * <b>Ensures:</b> terminates: a course already on the current branch is not expanded again, so recursion depth is bounded by the catalog size; OR passes if any branch passes.
+     *
+     * @param prerequisite tree root, or {@code null} for none
+     * @return unmet courses with their paths, or an empty list when satisfied
+     */
     Result evaluate(Prerequisite prerequisite) {
         return visit(prerequisite, "prerequisites", Set.of());
     }
 
+    /**
+     * Tells whether a course (or an accepted equivalent) was completed with at least the given grade points.
+     *
+     * <b>Ensures:</b> cyclic equivalence references terminate through a visited set.
+     *
+     * @param code course code
+     * @param minimum minimum grade points
+     * @return {@code true} if the best recorded grade reaches the minimum
+     */
     boolean completed(String code, double minimum) {
         return bestGrade(code, new HashSet<>()).stream().anyMatch(grade -> grade >= minimum);
     }

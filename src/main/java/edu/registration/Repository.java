@@ -54,5 +54,11 @@ interface Repository {
 
     /** Resolve a token and run a scoped unit of work, rolling back writes on failure. */
     <T> T execute(String token, String action, Instant at, Function<Session, T> work);
+    /**
+     * Validates a token.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     void authenticate(String token);
 }
