@@ -38,6 +38,24 @@ final class Eligibility {
         this.engine = engine;
     }
 
+    /**
+     * Evaluates every rule for one student and section and composes the decision.
+     *
+     * <p><b>Requires:</b> the offering's course exists in the catalog.
+     * <b>Ensures:</b> all rules are evaluated (no short circuit) so every reason is reported; nothing is written.
+     *
+     * @param session scoped repository session
+     * @param rules active rule set
+     * @param catalog courses, sections and terms
+     * @param data student and registrations
+     * @param term term being registered
+     * @param offering target section
+     * @param planned sections already planned in the same batch
+     * @param requested course codes requested together (co-requisites)
+     * @param now evaluation time
+     * @param ignore registration ID to exclude, used when re-evaluating
+     * @return decision, frozen context and prerequisite result
+     */
     Evaluation evaluate(Repository.Session session, RuleSet rules, Catalog catalog, Repository.StudentData data,
                         Term term, Offering offering, List<Offering> planned, Set<String> requested, Instant now, String ignore) {
         Student student = data.student();
@@ -96,6 +114,15 @@ final class Eligibility {
         return new Evaluation(decision, context, prerequisites, Math.min(settings.boostCap, boost));
     }
 
+    /**
+     * Combines rule outcomes into one status with fixed precedence: REJECT, then ESCALATE, then WAITLIST, then APPROVE.
+     *
+     * <b>Ensures:</b> a WAITLIST outcome on a section without a waitlist becomes REJECTED; WARN and BOOST never change the status; deterministic.
+     *
+     * @param outcomes all fired outcomes
+     * @param waitlist whether the section accepts a waitlist
+     * @return decision status
+     */
     static Status compose(List<Outcome> outcomes, boolean waitlist) {
         Set<Effect> effects = outcomes.stream().map(Outcome::effect).collect(Collectors.toSet());
         if (effects.contains(Effect.REJECT) || effects.contains(Effect.WAITLIST) && !waitlist) return Status.REJECTED;

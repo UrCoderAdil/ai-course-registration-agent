@@ -40,15 +40,55 @@ final class RegistrationService {
         }
     }
 
+    /**
+     * Lists the registration terms visible to the caller.
+     *
+     * <p><b>Requires:</b> {@code token} is a valid bearer token.
+     * <b>Ensures:</b> no state is changed; one audited read.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @return immutable list of terms
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     List<Term> terms(String token) { return run(token, "LIST_TERMS", (session, now) -> session.terms()); }
 
+    /**
+     * Verifies that a token is valid without performing any other work.
+     *
+     * <p><b>Requires:</b> none.
+     * <b>Ensures:</b> returns normally iff the token resolves to an active account.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     void authenticate(String token) { repository.authenticate(token); }
 
+    /**
+     * Describes the authenticated principal.
+     *
+     * <b>Ensures:</b> the token hash is never part of the result.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @return id, role and department of the caller
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Map<String, String> whoami(String token) {
         return run(token, "SESSION", (session, now) -> Map.of("id", session.actor().id(), "role", session.actor().role().name(),
             "department", session.actor().department()));
     }
 
+    /**
+     * Evaluates a registration request without changing enrollment (dry run).
+     *
+     * <p><b>Requires:</b> {@code request} lists between 1 and 20 sections.
+     * <b>Ensures:</b> the database enrollment and seat counters are unchanged; the evaluation is audited.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param student student ID; {@code null} means the caller's own account (staff must supply it)
+     * @param request term, section IDs or course codes, all-or-none flag
+     * @return one decision per requested section plus alternatives and compatibility scores
+     * @throws Fault {@code INVALID_REQUEST} for an empty or oversized (&gt; 20) request, {@code FORBIDDEN} outside the caller's scope
+     */
     Batch check(String token, String student, Request request) {
         PlanResult result = run(token, "CHECK", (session, now) -> {
             var data = session.student(student, READ_ELIGIBILITY);
@@ -58,6 +98,18 @@ final class RegistrationService {
         return complete(token, result);
     }
 
+    /**
+     * Evaluates a request and issues a single-use confirmation token for a later {@link #submit}.
+     *
+     * <p><b>Requires:</b> as for {@link #check}.
+     * <b>Ensures:</b> no seat is reserved; the token expires after five minutes and can be consumed once.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param student student ID or {@code null} for the caller
+     * @param request sections to register
+     * @return decisions plus a token bound to the principal, student, action and sections
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Summary previewSubmit(String token, String student, Request request) {
         return run(token, "PREVIEW_SUBMIT", (session, now) -> {
             var data = session.student(student, SUBMIT);
@@ -76,6 +128,17 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Confirms a previewed registration in one transaction.
+     *
+     * <p><b>Requires:</b> the token is unexpired and unused.
+     * <b>Ensures:</b> all-or-nothing: seats are reserved atomically, occupancy never exceeds capacity, state and audit entry commit together; resubmitting is idempotent.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param confirmationToken token from {@link #previewSubmit}
+     * @return final decisions; approved sections hold a seat
+     * @throws Fault {@code CONFLICT} if the token is expired, used or belongs to another principal; {@code FORBIDDEN}
+     */
     Batch submit(String token, String confirmationToken) {
         PlanResult result = run(token, "SUBMIT", (session, now) -> {
             Confirmation confirmed = session.consume(hashConfirmation(confirmationToken), "SUBMIT", now);
@@ -85,6 +148,17 @@ final class RegistrationService {
         return complete(token, result);
     }
 
+    /**
+     * Previews releasing an enrollment or removing a waitlist or review entry.
+     *
+     * <p><b>Requires:</b> the registration exists, belongs to the caller's scope and is withdrawable.
+     * <b>Ensures:</b> nothing is changed.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param registrationId registration to withdraw
+     * @return preview with a single-use token
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Summary previewWithdraw(String token, String registrationId) {
         return run(token, "PREVIEW_WITHDRAW", (session, now) -> {
             Registration registration = session.registration(required("registration", registrationId), WITHDRAW);
@@ -97,6 +171,17 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Confirms a withdrawal and promotes eligible waitlisted students (FIFO).
+     *
+     * <p><b>Requires:</b> valid unused token.
+     * <b>Ensures:</b> the seat is released exactly once and offered to the first still-eligible waitlist entry in the same transaction.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param confirmationToken token from {@link #previewWithdraw}
+     * @return the withdrawn decision and the number of promotions
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Withdrawal withdraw(String token, String confirmationToken) {
         return run(token, "WITHDRAW", (session, now) -> {
             Confirmation confirmed = session.consume(hashConfirmation(confirmationToken), "WITHDRAW", now);
@@ -247,6 +332,19 @@ final class RegistrationService {
         return new Batch(batch.decisions(), alternatives, batch.compatibility());
     }
 
+    /**
+     * Ranks open sections by compatibility for a student.
+     *
+     * <b>Ensures:</b> every returned section has a free seat and is eligible; scores are in {@code [0,1]} and raw scores are non-increasing.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param student student ID or {@code null}
+     * @param term term ID
+     * @param filters catalog filters and result limit (default 5, maximum 20)
+     * @param excluded section IDs to leave out
+     * @return ranked eligible sections, or the blockers when none exist
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Recommendations recommend(String token, String student, String term, SearchFilter filters, Set<String> excluded) {
         return run(token, "RECOMMEND", (session, now) -> {
             var data = session.student(student, RECOMMEND);
@@ -278,10 +376,34 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Searches the catalog.
+     *
+     * <b>Ensures:</b> read-only.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param term term ID
+     * @param filters query and filters
+     * @return matching listings
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     List<Listing> search(String token, String term, SearchFilter filters) {
         return catalog(token, term, filters, 0).items();
     }
 
+    /**
+     * Returns one page of the catalog.
+     *
+     * <p><b>Requires:</b> {@code offset >= 0}.
+     * <b>Ensures:</b> read-only.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param term term ID
+     * @param filters query and filters
+     * @param offset zero-based first item
+     * @return page of listings and the total match count
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     CatalogPage catalog(String token, String term, SearchFilter filters, int offset) {
         return run(token, "SEARCH", (session, now) -> {
             session.term(required("term", term));
@@ -290,6 +412,17 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Looks up sections by comma-separated IDs.
+     *
+     * <b>Ensures:</b> read-only.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param term term ID
+     * @param input section IDs
+     * @return the sections found
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     List<Listing> lookupOfferings(String token, String term, String input) {
         return run(token, "SEARCH", (session, now) -> {
             session.term(required("term", term));
@@ -304,6 +437,18 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Resolves free-text course phrases to catalog sections for the agent interface.
+     *
+     * <b>Ensures:</b> only catalog entries are returned; text is never executed.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param term term ID
+     * @param input raw user text
+     * @param phrases optional model-extracted phrases; never trusted beyond catalog matching
+     * @return matches, a confirmation requirement for fuzzy matches, or no match
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     List<Resolution> resolve(String token, String term, String input, List<String> phrases) {
         return run(token, "RESOLVE", (session, now) -> {
             session.term(required("term", term));
@@ -313,6 +458,17 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Summarizes a student's registrations, waitlist positions, credits and notices.
+     *
+     * <b>Ensures:</b> read-only.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param student student ID or {@code null}
+     * @param term term ID
+     * @return immutable account status
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     AccountStatus status(String token, String student, String term) {
         return run(token, "STATUS", (session, now) -> {
             var data = session.student(student, STATUS);
@@ -334,18 +490,71 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Reads a transcript (course to grade points).
+     *
+     * <p><b>Requires:</b> the caller has a scoped relationship to the student.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param student student ID or {@code null}
+     * @return immutable map
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Map<String, Double> transcript(String token, String student) {
         return run(token, "TRANSCRIPT", (session, now) -> session.student(student, TRANSCRIPT).student().transcript());
     }
+    /**
+     * Reads append-only audit entries visible to the caller.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param student student ID or {@code null}
+     * @return audit entries
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     List<Audit> auditLog(String token, String student) { return run(token, "AUDIT", (session, now) -> session.auditLog(student)); }
+    /**
+     * Explains a stored decision with reason codes and next steps.
+     *
+     * <p><b>Requires:</b> a non-blank decision ID, or else a registration ID.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param decision decision ID, or {@code null}
+     * @param registration registration ID, or {@code null}
+     * @return the stored decision
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Decision explain(String token, String decision, String registration) {
         return run(token, "EXPLAIN", (session, now) -> decision != null && !decision.isBlank() ? session.decision(decision).detail()
             : session.registration(required("registration", registration), AUDIT).decision());
     }
 
+    /**
+     * Lists rule versions.
+     *
+     * <p><b>Requires:</b> {@code department} is non-blank.
+     * <b>Ensures:</b> read-only.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param department department or {@code *} for the baseline
+     * @return the baseline and departmental versions
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     List<Policy> policies(String token, String department) {
         return run(token, "LIST_RULES", (session, now) -> session.policies(required("department", department)));
     }
+    /**
+     * Validates and activates a new DSL policy version.
+     *
+     * <p><b>Requires:</b> the caller has MANAGE_RULES for a concrete department (not {@code *}) and {@code source} is at most 30,000 characters.
+     * <b>Ensures:</b> atomic: either the new version is active (and audited) or nothing changed.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param department target department
+     * @param source full DSL source text
+     * @return the activated policy
+     * @throws RuleEngine.InvalidPolicy with line and column diagnostics if the source is not valid; the active version is then unchanged
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Policy activate(String token, String department, String source) {
         return run(token, "ACTIVATE_RULES", (session, now) -> {
             String owner = required("department", department);
@@ -361,6 +570,18 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Changes a section's capacity and promotes waitlisted students into new seats.
+     *
+     * <p><b>Requires:</b> {@code capacity >= 0}.
+     * <b>Ensures:</b> {@code 0 <= enrolled <= capacity} still holds (the section invariant rejects a capacity below the current enrollment); raising capacity promotes eligible waitlisted students.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param id section ID
+     * @param capacity new capacity
+     * @return updated section and promotion count
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Map<String, Object> capacity(String token, String id, int capacity) {
         return run(token, "UPDATE_CAPACITY", (session, now) -> {
             if (capacity < 0) throw Fault.invalid("capacity", "Capacity cannot be negative.");
@@ -373,6 +594,18 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Opens an exception request for a rejected registration.
+     *
+     * <p><b>Requires:</b> non-blank justification and a REJECTED or PENDING_MANUAL_REVIEW registration (else {@code CONFLICT}).
+     * <b>Ensures:</b> idempotent: an existing open request is returned instead of a duplicate.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param id registration ID
+     * @param justification non-blank reason
+     * @return the new review task
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Review requestOverride(String token, String id, String justification) {
         return run(token, "REQUEST_OVERRIDE", (session, now) -> {
             Registration registration = session.registration(required("registration", id), REQUEST_OVERRIDE);
@@ -391,8 +624,28 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Lists review tasks visible to the reviewer.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @return open and closed tasks
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     List<Review> reviews(String token) { return run(token, "REVIEW_QUEUE", (session, now) -> session.reviews()); }
 
+    /**
+     * Approves or declines a manual-review task.
+     *
+     * <p><b>Requires:</b> the task is OPEN; advisors act under CONSENT, other reviewers under REVIEW.
+     * <b>Ensures:</b> approval reserves a seat only if the rules still allow it; decision, notification and audit commit together.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param reviewId task ID
+     * @param approve decision
+     * @param justification written reason
+     * @return the final decision
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Decision resolveReview(String token, String reviewId, boolean approve, String justification) {
         return run(token, "RESOLVE_REVIEW", (session, now) -> {
             Review review = session.review(required("review", reviewId));
@@ -403,6 +656,18 @@ final class RegistrationService {
         });
     }
 
+    /**
+     * Applies an approved exception as a scoped officer or department admin.
+     *
+     * <p><b>Requires:</b> the registration is REJECTED or PENDING_MANUAL_REVIEW and the caller has REVIEW within scope.
+     * <b>Ensures:</b> the request is re-evaluated; hard blockers (inactive section, repeated course, full section) still prevent approval; seat counters stay within capacity.
+     *
+     * @param token bearer token of the caller (resolved to a role and scope on every request)
+     * @param registrationId registration ID
+     * @param justification written reason
+     * @return the overridden decision
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} without the permission, or a validation fault
+     */
     Decision override(String token, String registrationId, String justification) {
         return run(token, "OVERRIDE", (session, now) -> {
             Registration registration = session.registration(required("registration", registrationId), REVIEW);

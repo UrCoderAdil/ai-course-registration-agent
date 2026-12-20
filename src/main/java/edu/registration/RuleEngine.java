@@ -67,6 +67,17 @@ final class RuleEngine {
     record Attribute(String name) implements Value {}
     record Addition(Value left, Value right) implements Value {}
 
+    /**
+     * Parses DSL source with the ANTLR grammar, builds the immutable AST with a visitor, and type-checks it.
+     *
+     * <p><b>Requires:</b> {@code source} and {@code version} are non-null.
+     * <b>Ensures:</b> syntax errors never escape as unchecked crashes; rule IDs are unique; PRIORITY is within [-1000, 1000].
+     *
+     * @param source policy text (grammar {@code RegistrationRules.g4})
+     * @param version label stored with the rule set
+     * @return immutable rule set ordered by descending priority
+     * @throws InvalidPolicy carrying every syntax or semantic diagnostic with line and column; the caller keeps running
+     */
     RuleSet parse(String source, String version) {
         List<Diagnostic> diagnostics = new ArrayList<>();
         BaseErrorListener capture = new BaseErrorListener() {
@@ -105,6 +116,17 @@ final class RuleEngine {
         return new RuleSet(version, rules);
     }
 
+    /**
+     * Interprets the AST against one frozen context (code as data).
+     *
+     * <p><b>Requires:</b> all attributes referenced by the rules are present in {@code context.attributes()}.
+     * <b>Ensures:</b> pure: no input is modified and the same inputs give the same outcomes; thread-safe.
+     *
+     * @param rules parsed rule set
+     * @param context immutable snapshot, whose attribute map covers every attribute the rules read
+     * @param resolver transcript and prerequisite lookup
+     * @return outcome of every rule that fired, in rule order
+     */
     List<Outcome> evaluate(RuleSet rules, EvaluationContext context, Prerequisites resolver) {
         var interpreter = new Interpreter(context, resolver);
         List<Outcome> outcomes = new ArrayList<>();
