@@ -97,3 +97,13 @@ Errors have a stable `code`, a safe `message`, and where applicable a `field`. I
 See the [architecture, contracts and testing notes](docs/architecture.md) for the CEP mapping. The real university authentication service and database schema were unspecified. This build uses a loopback REST service, a scoped synthetic identity store and a replaceable repository adapter.
 
 The default policy warns below the six-credit minimum so students can enroll in stages. Set a different minimum in configuration or change the rule to a hard requirement through the department policy API.
+
+## Semester project (CEP) additions
+
+| Topic | Where |
+| --- | --- |
+| Recursive pathway planner with termination proof | `PathPlanner.java`, `PathPlannerTest` |
+| Thread-safe ADT with AF, RI, checkRep | `SeatGrid.java`, `docs/adt-specifications.md` |
+| Concurrent DSL-driven workers | `AgentRuntime.java`, `stream.rules`, `docs/concurrency-proof.md` |
+| Bug fix sprint | `docs/bug-fix-log.md`, `docs/evidence/` |
+| Test plan, UML, Git flow, peer review | `docs/test-plan.md`, `docs/uml/`, `docs/git-workflow.md`, `docs/peer-review-log.md` |

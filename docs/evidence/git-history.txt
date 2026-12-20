@@ -1,0 +1,33 @@
+*   f46b03c 2026-12-20 Muhammad Adil Umer Merge bugfix/priority-and-window: BUG-1 and BUG-2 fixes
+|\  
+| * b2dc58c 2026-12-20 Muhammad Adil Umer Document the bug fix sprint and the test plan (C-04)
+| * 0e5caf3 2026-12-20 Muhammad Adil Umer Fix BUG-1 PRIORITY diagnostics and BUG-2 Window invariant (C-04)
+| * 9e2b4aa 2026-12-20 Muhammad Adil Umer Add failing regression tests for BUG-1 and BUG-2 (C-04)
+|/  
+*   07bba84 2026-12-20 Muhammad Adil Umer Merge feature/agent-runtime: concurrent agent runtime
+|\  
+| * 71f4716 2026-12-20 Muhammad Adil Umer Add grammar, AST and error-recovery tests with a 4,000 case fuzz run (C-08)
+| * ff89789 2026-12-20 Muhammad Adil Umer Add concurrent DSL-driven SectionAgentWorker runtime (C-10, C-11)
+|/  
+*   ccd2853 2026-12-20 Muhammad Adil Umer Merge feature/seat-grid-adt: thread-safe seat ADT
+|\  
+| * 6ebd6b4 2026-12-20 Muhammad Adil Umer Add thread-safe SeatGrid ADT with AF, RI and checkRep (C-06, C-07)
+|/  
+*   c619e3d 2026-12-20 Muhammad Adil Umer Merge feature/path-planner: recursive learning pathway planner
+|\  
+| * c57b38d 2026-12-20 Muhammad Adil Umer Add recursive PathPlanner with termination proof (C-05)
+|/  
+*   b4b0222 2026-12-20 Muhammad Adil Umer Merge docs/javadoc-contracts: Javadoc contracts
+|\  
+| * 991d368 2026-12-20 Muhammad Adil Umer Add requires/ensures Javadoc to the service, rule engine and repository API (C-02)
+|/  
+*   29c47be 2026-12-04 Muhammad Adil Umer Launch Meridian course registration workspace
+|\  
+| * eca273e 2026-12-04 Muhammad Adil Umer Build Meridian browser workspace for course registration
+|/  
+*   3675161 2026-12-03 Muhammad Adil Umer Merge Phase A course registration agent
+|\  
+| * 360c67b 2026-12-03 Muhammad Adil Umer Verify registration scenarios and document the prototype (C-01, C-04, C-10)
+| * cc7de18 2026-12-03 Muhammad Adil Umer Implement Phase A registration and rule engine (FR-AUTH, FR-DSL, FR-SEAT, FR-REC)
+|/  
+* 10ed20a 2026-12-03 Muhammad Adil Umer Initialize course registration repository (C-12)
