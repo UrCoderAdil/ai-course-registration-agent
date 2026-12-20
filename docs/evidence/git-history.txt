@@ -1,3 +1,7 @@
+*   733ae52 2026-12-20 Muhammad Adil Umer Merge docs/deliverables: UML, workflow and review documents
+|\  
+| * 3fcac76 2026-12-20 Muhammad Adil Umer Add UML diagrams, Git workflow, peer-review template and history export (C-01, C-12)
+|/  
 *   f46b03c 2026-12-20 Muhammad Adil Umer Merge bugfix/priority-and-window: BUG-1 and BUG-2 fixes
 |\  
 | * b2dc58c 2026-12-20 Muhammad Adil Umer Document the bug fix sprint and the test plan (C-04)
