@@ -22,6 +22,16 @@ final class Seed {
     private static final SecureRandom RANDOM = new SecureRandom();
     @FunctionalInterface interface Writer { void save(String logical, String key, Object value); }
 
+    /** @return the DSL source of the live enrollment-stream policy executed by {@code AgentRuntime} */
+    static String streamRules() { return resource("/stream.rules"); }
+
+    private static String resource(String name) {
+        try (InputStream source = Seed.class.getResourceAsStream(name)) {
+            if (source == null) throw new IllegalStateException("Missing " + name);
+            return new String(source.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException error) { throw new IllegalStateException("Cannot read " + name, error); }
+    }
+
     static String defaultRules() {
         try (InputStream source = Seed.class.getResourceAsStream("/default.rules")) {
             if (source == null) throw new IllegalStateException("Missing default.rules");
