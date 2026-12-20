@@ -78,7 +78,21 @@ final class Domain {
             corequisites = Set.copyOf(corequisites);
         }
     }
+    /**
+     * Inclusive registration window. Invariant: both ends are ISO-8601 instants and {@code opens <= closes}.
+     * Enforced at construction so malformed term data fails when it is loaded, not in the middle of an
+     * eligibility evaluation (BUG-2).
+     */
     record Window(String opens, String closes) {
+        Window {
+            Instant from = instant(opens), to = instant(closes);
+            if (from.isAfter(to)) throw new IllegalArgumentException("Window closes before it opens");
+        }
+        private static Instant instant(String value) {
+            if (value == null) throw new IllegalArgumentException("Window time is required");
+            try { return Instant.parse(value); }
+            catch (java.time.format.DateTimeParseException bad) { throw new IllegalArgumentException("Invalid window time: " + value, bad); }
+        }
         boolean contains(Instant time) {
             return !time.isBefore(Instant.parse(opens)) && !time.isAfter(Instant.parse(closes));
         }
