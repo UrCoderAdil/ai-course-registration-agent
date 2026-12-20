@@ -47,6 +47,14 @@ final class RuleEngine {
         }
     }
     record Diagnostic(int line, int column, String message) {}
+
+    /** A validation failure that knows the exact token to blame, so diagnostics point at the right column. */
+    private static final class AtToken extends IllegalArgumentException {
+        final transient Token token;
+        AtToken(Token token, String message) { super(message); this.token = token; }
+    }
+    static final int MIN_PRIORITY = -1000;
+    static final int MAX_PRIORITY = 1000;
     static final class InvalidPolicy extends IllegalArgumentException {
         final List<Diagnostic> diagnostics;
         InvalidPolicy(List<Diagnostic> diagnostics) {
@@ -107,7 +115,7 @@ final class RuleEngine {
                 if (rule.otherwise() != null) validate(rule.kind(), rule.otherwise());
                 rules.add(rule);
             } catch (IllegalArgumentException problem) {
-                Token token = item.getStart();
+                Token token = problem instanceof AtToken located ? located.token : item.getStart();
                 diagnostics.add(new Diagnostic(token.getLine(), token.getCharPositionInLine() + 1, problem.getMessage()));
             }
         }
@@ -199,10 +207,25 @@ final class RuleEngine {
     private static final class AstBuilder extends RegistrationRulesBaseVisitor<Object> {
         @Override public Object visitRuleDecl(RuleDeclContext node) {
             Kind kind = node.kind() == null ? Kind.HARD : Kind.valueOf(node.kind().getText());
-            int priority = node.NUMBER() == null ? 0 : Integer.parseInt(node.NUMBER().getText());
+            int priority = node.NUMBER() == null ? 0 : priority(node.NUMBER().getSymbol());
             return new Rule(node.RULE_ID().getText(), kind, priority, (Expression) visit(node.expr()),
                 (Outcome) visit(node.action(0)), node.action().size() == 1 ? null : (Outcome) visit(node.action(1)),
                 new Location(node.getStart().getLine(), node.getStart().getCharPositionInLine() + 1));
+        }
+        /** Postcondition: {@code MIN_PRIORITY <= result <= MAX_PRIORITY}; otherwise an {@link AtToken} is thrown. */
+        private static int priority(Token token) {
+            String text = token.getText();
+            int value;
+            try {
+                value = Integer.parseInt(text);
+            } catch (NumberFormatException notWhole) {
+                throw new AtToken(token, "PRIORITY must be a whole number from " + MIN_PRIORITY + " to " + MAX_PRIORITY + ", found " + text);
+            }
+            if (value < MIN_PRIORITY || value > MAX_PRIORITY) {
+                throw new AtToken(token, "PRIORITY must be a whole number from " + MIN_PRIORITY + " to " + MAX_PRIORITY + ", found " + text);
+            }
+            assert value >= MIN_PRIORITY && value <= MAX_PRIORITY;
+            return value;
         }
         @Override public Object visitNotExpr(NotExprContext node) { return new Not((Expression) visit(node.expr())); }
         @Override public Object visitParenExpr(ParenExprContext node) { return visit(node.expr()); }
