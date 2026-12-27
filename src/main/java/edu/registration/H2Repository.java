@@ -13,15 +13,19 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
 
-/** Embedded adapter. Request connections have no DDL grants and can only append audit entries. */
+/**
+ * JDBC adapter for the embedded H2 database and, when a server address is given, a shared PostgreSQL database.
+ * Request transactions have no DDL grants and can only append audit entries in either one.
+ */
 final class H2Repository implements Repository, AutoCloseable {
     private static final List<String> DOCUMENTS = List.of("actor", "permission", "student", "course", "term",
-        "registration", "policy", "notice", "confirmation", "review", "offering");
-    private static final List<String> PHASE_B = List.of("professors", "prof_research_areas", "prof_publications",
-        "student_thesis_interests", "supervision_matches");
+        "registration", "policy", "notice", "confirmation", "review", "offering", "professor", "supervision");
+    private static final String SHARED_ROLE = "registration_runtime";
+    private static final List<String> PHASE_B = List.of("prof_research_areas", "prof_publications", "student_thesis_interests");
     private final JdbcConnectionPool pool;
     private final Schema schema;
     private final Connection anchor;
+    private final PostgresPool postgres;
 
     record Opened(H2Repository repository, Map<String, String> newTokens) {}
 
@@ -29,10 +33,98 @@ final class H2Repository implements Repository, AutoCloseable {
         this.pool = pool;
         this.schema = schema;
         this.anchor = anchor;
+        this.postgres = null;
+    }
+    private H2Repository(PostgresPool postgres, Schema schema) {
+        this.pool = null;
+        this.anchor = null;
+        this.schema = schema;
+        this.postgres = postgres;
+    }
+
+    /**
+     * Opens a PostgreSQL database that several servers can share.
+     * @param secret derives every account's token, so all servers accept the same sessions
+     * @param resetAfter age at which the synthetic data is seeded again, or null to keep it
+     */
+    static Opened openShared(String address, String secret, Instant now, java.time.Duration resetAfter) {
+        if (secret == null || secret.isBlank()) throw new IllegalArgumentException("REGISTRATION_TOKEN_SECRET is required with DATABASE_URL.");
+        Schema schema = new Schema(Settings.properties("schema.properties", "REGISTRATION_SCHEMA"), true);
+        PostgresPool pool = new PostgresPool(address);
+        try {
+            Connection admin = pool.borrow();
+            try (Statement ddl = admin.createStatement()) {
+                // Servers may start together. The first one prepares the database and the others wait for it.
+                ddl.execute("SELECT pg_advisory_xact_lock(314159)");
+                String key = schema.id + " VARCHAR(180) COLLATE \"C\"", body = schema.document + " TEXT NOT NULL";
+                for (String logical : DOCUMENTS) {
+                    String extra = logical.equals("offering") ? ", " + schema.capacity + " INT NOT NULL, " + schema.enrolled
+                        + " INT NOT NULL, CHECK (" + schema.enrolled + " >= 0 AND " + schema.enrolled + " <= " + schema.capacity + ")" : "";
+                    ddl.execute("CREATE TABLE IF NOT EXISTS " + schema.table(logical) + " (" + key + " PRIMARY KEY, " + body + extra + ")");
+                }
+                ddl.execute("CREATE TABLE IF NOT EXISTS " + schema.table("audit") + " (" + schema.sequence
+                    + " BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, " + key + " UNIQUE NOT NULL, " + body + ")");
+                ddl.execute("CREATE TABLE IF NOT EXISTS " + schema.table("mutex") + " (lock_id INT PRIMARY KEY, seeded_at VARCHAR(40))");
+                ddl.execute("INSERT INTO " + schema.table("mutex") + " (lock_id) VALUES (1) ON CONFLICT DO NOTHING");
+                ddl.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='" + SHARED_ROLE + "') THEN CREATE ROLE "
+                    + SHARED_ROLE + " NOLOGIN; END IF; END $$");
+                ddl.execute("GRANT " + SHARED_ROLE + " TO CURRENT_USER");
+                ddl.execute("GRANT USAGE ON SCHEMA public TO " + SHARED_ROLE);
+                for (String logical : DOCUMENTS) ddl.execute("GRANT " + grants(logical) + " ON " + schema.table(logical) + " TO " + SHARED_ROLE);
+                ddl.execute("GRANT SELECT, INSERT ON " + schema.table("audit") + " TO " + SHARED_ROLE);
+                ddl.execute("GRANT SELECT, UPDATE ON " + schema.table("mutex") + " TO " + SHARED_ROLE);
+                String seeded;
+                try (ResultSet row = ddl.executeQuery("SELECT seeded_at FROM " + schema.table("mutex") + " WHERE lock_id=1 FOR UPDATE")) {
+                    row.next();
+                    seeded = row.getString(1);
+                }
+                Rows setup = new Rows(admin, schema);
+                if (seeded == null || resetAfter != null && !now.isBefore(Instant.parse(seeded).plus(resetAfter))) {
+                    for (String logical : DOCUMENTS) setup.update("DELETE FROM " + schema.table(logical));
+                    setup.update("DELETE FROM " + schema.table("audit"));
+                    Seed.populate(setup::save, now, secret);
+                    setup.update("UPDATE " + schema.table("mutex") + " SET seeded_at=? WHERE lock_id=1", now.toString());
+                }
+                setup.update("DELETE FROM " + schema.table("professor"));
+                Seed.supervisors(setup::save);
+                Map<String, String> tokens = new LinkedHashMap<>();
+                for (Actor actor : setup.all("actor", Actor.class)) tokens.put(actor.id(), Seed.accountToken(actor.id(), secret));
+                admin.commit();
+                return new Opened(new H2Repository(pool, schema), Map.copyOf(tokens));
+            } finally { pool.giveBack(admin); }
+        } catch (SQLException | RuntimeException error) {
+            pool.close();
+            throw new IllegalStateException("Could not initialize the shared repository", error);
+        }
+    }
+
+    private static String grants(String logical) {
+        return switch (logical) {
+            case "actor", "permission", "student", "course", "term", "professor" -> "SELECT";
+            default -> "SELECT, INSERT, UPDATE";
+        };
+    }
+
+    /** One request's connection. In the shared database it runs with the restricted role until its transaction ends. */
+    private final class Lease implements AutoCloseable {
+        final Connection connection;
+        Lease() throws SQLException {
+            connection = postgres == null ? pool.getConnection() : postgres.borrow();
+            if (postgres == null) return;
+            try (Statement setup = connection.createStatement()) {
+                setup.execute("SET LOCAL ROLE " + SHARED_ROLE + "; SET LOCAL lock_timeout = '10s'");
+            } catch (SQLException error) {
+                close();
+                throw error;
+            }
+        }
+        @Override public void close() throws SQLException {
+            if (postgres == null) connection.close(); else postgres.giveBack(connection);
+        }
     }
 
     static Opened open(String url, String adminUser, String adminPassword, Instant now, boolean reseed) {
-        Schema schema = new Schema(Settings.properties("schema.properties", "REGISTRATION_SCHEMA"));
+        Schema schema = new Schema(Settings.properties("schema.properties", "REGISTRATION_SCHEMA"), false);
         String appUser = "REGISTRATION_RUNTIME";
         String appPassword = UUID.randomUUID().toString();
         Connection anchor = null;
@@ -55,11 +147,7 @@ final class H2Repository implements Repository, AutoCloseable {
                 ddl.execute("CREATE USER IF NOT EXISTS " + appUser + " PASSWORD '" + appPassword + "'");
                 ddl.execute("ALTER USER " + appUser + " SET PASSWORD '" + appPassword + "'");
                 for (String logical : DOCUMENTS) {
-                    String grants = switch (logical) {
-                        case "actor", "permission", "student", "course", "term" -> "SELECT";
-                        default -> "SELECT, INSERT, UPDATE";
-                    };
-                    ddl.execute("GRANT " + grants + " ON " + schema.table(logical) + " TO " + appUser);
+                    ddl.execute("GRANT " + grants(logical) + " ON " + schema.table(logical) + " TO " + appUser);
                 }
                 ddl.execute("GRANT SELECT, INSERT ON " + schema.table("audit") + " TO " + appUser);
                 ddl.execute("GRANT SELECT, UPDATE ON " + schema.table("mutex") + " TO " + appUser);
@@ -71,6 +159,9 @@ final class H2Repository implements Repository, AutoCloseable {
                 setup.update("DELETE FROM " + schema.table("audit"));
             }
             Map<String, String> tokens = setup.all("actor", Actor.class).isEmpty() ? Seed.populate(setup::save, now) : Map.of();
+            // The directory file is the source of truth, so edits apply on restart and older databases gain the feature.
+            setup.update("DELETE FROM " + schema.table("professor"));
+            Seed.supervisors(setup::save);
             admin.commit();
             anchor = DriverManager.getConnection(url, appUser, appPassword);
             pool = JdbcConnectionPool.create(url, appUser, appPassword);
@@ -86,12 +177,13 @@ final class H2Repository implements Repository, AutoCloseable {
 
     @Override public <T> T execute(String token, String action, Instant at, Function<Session, T> work) {
         if (token == null || token.isBlank()) throw Fault.unauthenticated();
-        try (Connection connection = pool.getConnection()) {
+        try (Lease lease = new Lease()) {
+            Connection connection = lease.connection;
             connection.setAutoCommit(false);
             Rows rows = new Rows(connection, schema);
             Actor actor = actor(rows, token);
             try (Statement lock = connection.createStatement()) {
-                lock.execute("SET LOCK_TIMEOUT 10000");
+                if (postgres == null) lock.execute("SET LOCK_TIMEOUT 10000");
                 try (ResultSet result = lock.executeQuery("SELECT lock_id FROM " + schema.table("mutex") + " WHERE lock_id=1 FOR UPDATE")) {
                     if (!result.next()) throw new IllegalStateException("Missing transaction lock");
                 }
@@ -113,7 +205,7 @@ final class H2Repository implements Repository, AutoCloseable {
                 throw error;
             }
         } catch (SQLException error) {
-            if ("HYT00".equals(error.getSQLState()) || "50200".equals(error.getSQLState())) {
+            if (List.of("HYT00", "50200", "55P03").contains(String.valueOf(error.getSQLState()))) {
                 throw Fault.conflict("The registration store is busy. Try again.");
             }
             throw new IllegalStateException("Database transaction failed", error);
@@ -122,8 +214,8 @@ final class H2Repository implements Repository, AutoCloseable {
 
     @Override public void authenticate(String token) {
         if (token == null || token.isBlank()) throw Fault.unauthenticated();
-        try (Connection connection = pool.getConnection()) {
-            actor(new Rows(connection, schema), token);
+        try (Lease lease = new Lease()) {
+            actor(new Rows(lease.connection, schema), token);
         } catch (SQLException error) { throw new IllegalStateException("Authentication store unavailable", error); }
     }
 
@@ -134,6 +226,10 @@ final class H2Repository implements Repository, AutoCloseable {
     }
 
     @Override public void close() {
+        if (postgres != null) {
+            postgres.close();
+            return;
+        }
         pool.dispose();
         try { anchor.close(); } catch (SQLException error) { throw new IllegalStateException(error); }
     }
@@ -405,6 +501,18 @@ final class H2Repository implements Repository, AutoCloseable {
             }
             return rows.find("review", Review.class, "/registration", registration.id());
         }
+        @Override public List<Supervisor> supervisors() {
+            requirePermission(MATCH_SUPERVISOR);
+            return rows.all("professor", Supervisor.class);
+        }
+        @Override public List<SupervisorMatch> supervisorMatches(String student) {
+            if (!authorized(student, MATCH_SUPERVISOR)) throw Fault.forbidden(MATCH_SUPERVISOR.name());
+            return rows.find("supervision", SupervisorMatch.class, "/student", student);
+        }
+        @Override public void saveSupervisorMatch(SupervisorMatch match) {
+            if (!authorized(match.student(), MATCH_SUPERVISOR)) throw Fault.forbidden(MATCH_SUPERVISOR.name());
+            rows.save("supervision", match.id(), match);
+        }
         @Override public Map<String, Object> attributes(Student student, Course course, Offering offering) {
             return rows.schema.attributes(Map.of("student", student, "course", course, "offering", offering));
         }
@@ -441,6 +549,16 @@ final class H2Repository implements Repository, AutoCloseable {
 
     private record Rows(Connection connection, Schema schema) {
         void save(String logical, String key, Object value) {
+            if (schema.postgres) {
+                boolean seats = value instanceof Offering;
+                String sql = "INSERT INTO " + schema.table(logical) + " (" + schema.id + ", " + schema.document
+                    + (seats ? ", " + schema.capacity + ", " + schema.enrolled + ") VALUES (?, ?, ?, ?)" : ") VALUES (?, ?)")
+                    + " ON CONFLICT (" + schema.id + ") DO UPDATE SET " + schema.document + "=EXCLUDED." + schema.document
+                    + (seats ? ", " + schema.capacity + "=EXCLUDED." + schema.capacity + ", " + schema.enrolled + "=EXCLUDED." + schema.enrolled : "");
+                if (value instanceof Offering offering) update(sql, key, Json.write(value), offering.capacity(), offering.enrolled());
+                else update(sql, key, Json.write(value));
+                return;
+            }
             String prefix = "MERGE INTO " + schema.table(logical) + " (" + schema.id + ", " + schema.document;
             if (value instanceof Offering offering) {
                 update(prefix + ", " + schema.capacity + ", " + schema.enrolled + ") KEY(" + schema.id + ") VALUES (?, ?, ?, ?)",
@@ -494,10 +612,12 @@ final class H2Repository implements Repository, AutoCloseable {
 
     private static final class Schema {
         final String id, document, sequence, capacity, enrolled;
+        final boolean postgres;
         private final Properties mapping;
 
-        Schema(Properties mapping) {
+        Schema(Properties mapping, boolean postgres) {
             this.mapping = mapping;
+            this.postgres = postgres;
             id = identifier("column.id"); document = identifier("column.document"); sequence = identifier("column.sequence");
             capacity = identifier("column.offering.capacity"); enrolled = identifier("column.offering.enrolled");
         }

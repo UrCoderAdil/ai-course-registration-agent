@@ -13,6 +13,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -24,11 +25,13 @@ public final class Portal {
     private static final System.Logger LOG = System.getLogger(Portal.class.getName());
     private final RegistrationService service;
     private final AgentController agent;
+    private final SupervisorMatcher supervisors;
     private final BrowserPortal browser;
 
-    private Portal(RegistrationService service, AgentController agent, BrowserPortal browser) {
+    private Portal(RegistrationService service, AgentController agent, SupervisorMatcher supervisors, BrowserPortal browser) {
         this.service = service;
         this.agent = agent;
+        this.supervisors = supervisors;
         this.browser = browser;
     }
 
@@ -47,10 +50,16 @@ public final class Portal {
         Clock clock = Clock.systemUTC();
         Settings settings = Settings.load();
         var model = AgentController.configuredModel(environment);
+        var advisor = OpenRouterAdvisor.configured(Settings.openRouter(environment, Path.of(".env")));
         Path data = Path.of(environment.getOrDefault("REGISTRATION_DATA", "data")).toAbsolutePath().normalize();
         Files.createDirectories(data);
-        int port = Integer.parseInt(environment.getOrDefault("REGISTRATION_PORT", "8080"));
-        var opened = H2Repository.open("jdbc:h2:file:" + data.resolve("registration").toString().replace('\\', '/'),
+        int port = Integer.parseInt(environment.getOrDefault("REGISTRATION_PORT", environment.getOrDefault("PORT", "8080")));
+        // Hosting platforms terminate HTTPS and forward to the container, so only then listen beyond this machine.
+        boolean hosted = Boolean.parseBoolean(environment.get("REGISTRATION_PUBLIC"));
+        String shared = environment.get("DATABASE_URL");
+        String resetHours = environment.get("REGISTRATION_RESET_HOURS");
+        var opened = PostgresPool.handles(shared) ? H2Repository.openShared(shared, environment.get("REGISTRATION_TOKEN_SECRET"), clock.instant(),
+            resetHours == null ? null : Duration.ofHours(Long.parseLong(resetHours))) : H2Repository.open("jdbc:h2:file:" + data.resolve("registration").toString().replace('\\', '/'),
             environment.getOrDefault("REGISTRATION_DB_ADMIN", "sa"), environment.getOrDefault("REGISTRATION_DB_PASSWORD", ""),
             clock.instant(), reseed);
         try {
@@ -72,9 +81,9 @@ public final class Portal {
                 return;
             }
             var service = new RegistrationService(opened.repository(), settings, clock);
-            var portal = new Portal(service, new AgentController(service, model),
-                new BrowserPortal(demo ? data.resolve("demo-tokens.json") : null));
-            HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 128);
+            var portal = new Portal(service, new AgentController(service, model), new SupervisorMatcher(service, advisor),
+                new BrowserPortal(demo ? data.resolve("demo-tokens.json") : null, hosted));
+            HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getByName(hosted ? "0.0.0.0" : "127.0.0.1"), port), 128);
             var workers = new ThreadPoolExecutor(24, 24, 0, TimeUnit.SECONDS,
                 new ArrayBlockingQueue<>(256), new ThreadPoolExecutor.CallerRunsPolicy());
             server.setExecutor(workers);
@@ -90,7 +99,8 @@ public final class Portal {
                 } finally { opened.repository().close(); }
             }, "registration-shutdown"));
             server.start();
-            System.out.println("Meridian workspace listening on http://127.0.0.1:" + server.getAddress().getPort());
+            if (advisor == null) System.out.println("Supervisor matching is off. Set OPENROUTER_API_KEY to turn it on.");
+            System.out.println("Meridian workspace listening on http://" + (hosted ? "0.0.0.0:" : "127.0.0.1:") + server.getAddress().getPort());
         } catch (IOException | RuntimeException error) {
             opened.repository().close();
             throw error;
@@ -141,6 +151,8 @@ public final class Portal {
             case "GET /api/rules" -> service.policies(token, query.get("department"));
             case "GET /api/reviews" -> service.reviews(token);
             case "POST /api/agent/resolve" -> agent.resolve(token, defaultTerm(body), text(body, "text"));
+            case "GET /api/supervisors" -> supervisors.desk(token);
+            case "POST /api/supervisors/match" -> supervisors.match(token, text(body, "title"), text(body, "description"));
             case "POST /api/check" -> service.check(token, text(body, "student"), request(body));
             case "POST /api/registration/preview" -> service.previewSubmit(token, text(body, "student"), request(body));
             case "POST /api/registration/confirm" -> service.submit(token, explicitConfirmation(body));

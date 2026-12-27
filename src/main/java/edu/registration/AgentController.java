@@ -38,10 +38,15 @@ final class AgentController {
         String key = environment.get("REGISTRATION_LLM_KEY");
         if (endpoint == null && model == null && key == null) return null;
         if (endpoint == null || model == null || model.isBlank()) throw new IllegalArgumentException("Set REGISTRATION_LLM_URL and REGISTRATION_LLM_MODEL.");
+        return new ChatToolModel(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build(), secureEndpoint(endpoint), model, key);
+    }
+
+    /** Accepts HTTPS anywhere and plain HTTP only on this machine, so a key is never sent in the clear. */
+    static URI secureEndpoint(String endpoint) {
         URI uri = URI.create(endpoint);
         if (uri.getHost() == null || !("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()) &&
             List.of("localhost", "127.0.0.1", "[::1]").contains(uri.getHost()))) throw new IllegalArgumentException("Use HTTPS or a loopback LLM endpoint.");
-        return new ChatToolModel(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build(), uri, model, key);
+        return uri;
     }
 
     /** FR-AGT-01/02/03/06. No private records, metadata fields or tool results enter the model context. */

@@ -191,6 +191,30 @@ final class Domain {
         }
     }
     record Resolution(String input, String status, List<Listing> matches) {}
+    record Supervisor(String id, String name, String title, String department, List<String> areas, List<String> methods,
+                      String profile, List<String> publications, int maxStudents, int currentStudents, boolean accepting) {
+        Supervisor {
+            if (id == null || id.isBlank() || name == null || name.isBlank() || title == null || department == null || profile == null) {
+                throw new IllegalArgumentException("A supervisor needs an id, name, title, department and profile");
+            }
+            if (currentStudents < 0 || maxStudents < 0) throw new IllegalArgumentException("Invalid student count for supervisor " + id);
+            areas = areas == null ? List.of() : List.copyOf(areas);
+            methods = methods == null ? List.of() : List.copyOf(methods);
+            publications = publications == null ? List.of() : List.copyOf(publications);
+        }
+        int openPlaces() { return Math.max(0, maxStudents - currentStudents); }
+        boolean available() { return accepting && openPlaces() > 0; }
+    }
+    /** One supervisor's score (0 to 100) for a thesis, with the reason for it. */
+    record SupervisorFit(String supervisorId, String name, int score, String reason) {}
+    /** Stored verdict. {@code ranking} covers every supervisor available at the time and starts with {@code supervisor}. */
+    record SupervisorMatch(String id, String student, String title, String description, Supervisor supervisor, String reasoning,
+                           List<SupervisorFit> ranking, String model, String timestamp) {
+        SupervisorMatch { ranking = List.copyOf(ranking); }
+    }
+    record SupervisorDesk(List<Supervisor> supervisors, List<SupervisorMatch> matches) {
+        SupervisorDesk { supervisors = List.copyOf(supervisors); matches = List.copyOf(matches); }
+    }
 
     static final class Fault extends RuntimeException {
         final String code;

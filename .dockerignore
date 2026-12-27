@@ -1,0 +1,9 @@
+.git
+.github
+.env
+.env.*
+.vercel
+data
+target
+docs
+*.log

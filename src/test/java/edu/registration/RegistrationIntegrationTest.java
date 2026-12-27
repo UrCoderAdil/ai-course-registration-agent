@@ -15,8 +15,13 @@ class RegistrationIntegrationTest {
     private H2Repository.Opened opened;
     private RegistrationService service;
 
-    @BeforeEach void open() {
-        opened = H2Repository.open("jdbc:h2:mem:" + UUID.randomUUID(), "sa", "", NOW, false);
+    /** Another database adapter must pass every test in this class. */
+    H2Repository.Opened database() throws Exception {
+        return H2Repository.open("jdbc:h2:mem:" + UUID.randomUUID(), "sa", "", NOW, false);
+    }
+
+    @BeforeEach void open() throws Exception {
+        opened = database();
         service = new RegistrationService(opened.repository(), Settings.load(), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
