@@ -8,9 +8,9 @@ Meridian is a browser workspace for graduate course registration. Students can e
 
 ## Demo video
 
-[![Moving preview of the Meridian demo video. Select it to open the full video.](docs/demo/preview.webp)](docs/demo/meridian-demo.mp4)
+[![Moving preview of the Meridian demo video. Select it to open the full video.](docs/demo/preview.webp)](https://cdn.jsdelivr.net/gh/UrCoderAdil/ai-course-registration-agent@b99fdbd/docs/demo/meridian-demo.mp4)
 
-**[Watch the full demo](docs/demo/meridian-demo.mp4)** (5 minutes, with voiceover and captions). It explains the problem, then shows course search, eligibility checks, reasons for each decision, the last-seat waitlist, AI supervisor matching, staff reviews and policy changes. The screens were recorded on a local copy, and the AI wait is shortened.
+**[Watch the full demo](https://cdn.jsdelivr.net/gh/UrCoderAdil/ai-course-registration-agent@b99fdbd/docs/demo/meridian-demo.mp4)** (5 minutes, with voiceover and captions) or [open the file](docs/demo/meridian-demo.mp4). It explains the problem, then shows course search, eligibility checks, reasons for each decision, the last-seat waitlist, AI supervisor matching, staff reviews and policy changes. The screens were recorded on a local copy, and the AI wait is shortened.
 
 ## Run locally
 
