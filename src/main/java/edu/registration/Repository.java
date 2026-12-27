@@ -10,7 +10,7 @@ import java.util.function.Function;
 interface Repository {
     enum Data {
         READ_ELIGIBILITY, SUBMIT, RECOMMEND, STATUS, TRANSCRIPT, WITHDRAW, REQUEST_OVERRIDE,
-        REVIEW, CONSENT, MANAGE_CAPACITY, MANAGE_RULES, AUDIT, SEARCH
+        REVIEW, CONSENT, MANAGE_CAPACITY, MANAGE_RULES, AUDIT, SEARCH, MATCH_SUPERVISOR
     }
 
     record StudentData(Student student, List<Registration> registrations) {
@@ -49,6 +49,9 @@ interface Repository {
         StudentData reviewCandidate(Registration registration);
         void saveReview(Review review);
         List<Review> reviewsFor(Registration registration);
+        List<Supervisor> supervisors();
+        List<SupervisorMatch> supervisorMatches(String student);
+        void saveSupervisorMatch(SupervisorMatch match);
         Map<String, Object> attributes(Student student, Course course, Offering offering);
     }
 

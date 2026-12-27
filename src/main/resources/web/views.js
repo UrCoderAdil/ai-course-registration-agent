@@ -9,7 +9,7 @@ export const labels = {
 };
 export const pages = {
   overview: ["Overview", "grid"], catalog: ["Course catalog", "book"], assistant: ["Meridian assistant", "spark"],
-  registration: ["My registration", "calendar"], record: ["Academic record", "files"], plan: ["Course plan", "bookmark"],
+  registration: ["My registration", "calendar"], record: ["Academic record", "files"], supervisor: ["Thesis supervisor", "cap"], plan: ["Course plan", "bookmark"],
   reviews: ["Review queue", "task"], rules: ["Policies & capacity", "settings"], audit: ["Audit history", "shield"]
 };
 const statusTones = {
@@ -114,7 +114,7 @@ export function shell(s, pageContent) {
       <div class="nav-scroll">
         <nav class="nav-group" aria-label="Workspace"><p class="eyebrow nav-label">Workspace</p>${nav(["overview", "catalog", "assistant"])}</nav>
         ${role !== "SYS_ADMIN" ? `<nav class="nav-group" aria-label="Registration"><p class="eyebrow nav-label">Registration</p>
-          ${nav([...(canPlan(s) ? ["plan"] : []), "registration", "record"])}</nav>` : ""}
+          ${nav([...(canPlan(s) ? ["plan"] : []), "registration", "record", ...(isStudent(s) ? ["supervisor"] : [])])}</nav>` : ""}
         <nav class="nav-group" aria-label="Administration"><p class="eyebrow nav-label">${isStudent(s) ? "Account" : "Administration"}</p>
           ${nav([...management, "audit"])}</nav>
       </div>
@@ -374,6 +374,50 @@ export function assistant(s) {
         <button type="submit" class="button primary" ${s.chatPending ? "disabled" : ""}>${icon("send", "icon-sm")} Send</button></form>
     </section>`;
 }
+const fitTone = score => score >= 75 ? "green" : score >= 50 ? "amber" : "red";
+const fitLabel = score => score >= 75 ? "Strong fit" : score >= 50 ? "Partial fit" : "Weak fit";
+const places = item => !item.accepting ? pill("Not accepting") : item.maxStudents > item.currentStudents
+  ? pill((item.maxStudents - item.currentStudents) + " open", "green", true) : pill("Full", "amber", true);
+function verdict(match) {
+  const chosen = match.supervisor;
+  const [best, ...others] = match.ranking;
+  return `<section class="card" id="match-result" tabindex="-1" aria-label="Your match">${section("Your match", match.title, pill(fitLabel(best.score) + " · " + best.score + "/100", fitTone(best.score)), "spark")}
+    <div class="card-pad bordered stack">
+      <div class="match-head">${tile("cap", "", "lg")}<div><h3>${h(chosen.name)}</h3><p class="meta">${h(chosen.title)} · ${h(chosen.department)}</p></div></div>
+      ${best.score < 50 ? exception("No available supervisor is a close fit. This is the nearest one, so talk to your advisor before you commit.") : ""}
+      <p class="match-reasoning">${h(match.reasoning)}</p>
+      <div class="action-row">${chosen.areas.map(area => pill(area)).join("")}</div>
+      ${others.length ? `<details><summary>Compare all ${match.ranking.length} available supervisors</summary><ul class="list">${match.ranking.map(item => `<li class="match-row">
+        <div class="split-actions"><strong>${h(item.name)}</strong><span class="meta">${item.score}/100</span></div>
+        <progress value="${item.score}" max="100" aria-label="Fit for ${h(item.name)}"></progress><p class="meta">${h(item.reason)}</p></li>`).join("")}</ul></details>` : ""}
+      <p class="meta">Suggested by AI (${h(match.model)}) on ${h(moment(match.timestamp))}. The supervisor still has to agree.</p>
+    </div></section>`;
+}
+export function supervisor(s) {
+  const desk = s.data.desk || { supervisors: [], matches: [] };
+  const available = desk.supervisors.filter(item => item.accepting && item.maxStudents > item.currentStudents);
+  const shown = s.match.pending ? null : desk.matches.find(item => item.id === s.match.shown);
+  return intro("Thesis supervisor", "Describe your master’s thesis and AI will find the supervisor who fits it best.") + `
+    <div class="layout-pair"><div class="stack">
+      <section class="card">${section("Your thesis", "Sent to an AI service with the supervisor profiles. Your name and grades are not.")}
+        <form class="card-pad bordered form-grid" data-form="supervisor">
+          ${desk.configured ? "" : exception("Matching is off until the administrator adds an OpenRouter API key.")}
+          ${desk.mayRetainThesis ? '<p class="help-block small">The free AI provider may keep this text and train on it. Leave out anything confidential or unpublished.</p>' : ""}
+          <label class="form-field">Thesis title<input class="input" name="title" minlength="5" maxlength="200" value="${h(s.match.title)}" required></label>
+          <label class="form-field">Description<textarea class="input thesis-text" name="description" minlength="40" maxlength="4000"
+            placeholder="What question will you answer, and which methods or data will you use?" required>${h(s.match.description)}</textarea></label>
+          <div class="form-message">${s.match.error ? exception(s.match.error) : ""}</div>
+          <button type="submit" class="button primary" ${s.match.pending || !desk.configured ? "disabled" : ""}>${icon("spark", "icon-sm")} ${s.match.pending ? "Finding your match…" : "Find my supervisor"}</button>
+        </form></section>
+      ${s.match.pending ? busy("Comparing your thesis with " + available.length + " supervisors. This can take a couple of minutes…") : shown ? verdict(shown) : ""}
+      ${desk.matches.length ? `<section class="card">${section("Previous matches", "")}<ul class="list">${desk.matches.map(item => `<li class="list-row">${tile("cap")}
+        <div class="list-text"><strong>${h(item.supervisor.name)}</strong><span class="meta">${h(item.title)} · ${h(moment(item.timestamp))}</span></div>
+        ${button("View", "show-match", { id: item.id, small: true })}</li>`).join("")}</ul></section>` : ""}
+    </div>
+    <section class="card">${section("Supervisors", available.length + " of " + desk.supervisors.length + " accepting students")}
+      <ul class="list">${desk.supervisors.map(item => `<li class="list-row"><div class="list-text"><strong>${h(item.name)}</strong>
+        <span class="meta">${h(item.areas.join(", "))}</span></div>${places(item)}</li>`).join("")}</ul></section></div>`;
+}
 export function reviews(s) {
   const queue = s.data.reviews || [];
   const open = queue.filter(task => task.status === "OPEN");
@@ -433,5 +477,5 @@ export function renderPage(s) {
       <section class="card">${empty("Couldn’t open this view", s.error,
       { iconName: "alert", action: button("Try again", "reload", { style: "primary" }) })}</section></div>`;
   }
-  return { overview, catalog, assistant, plan, registration, record, reviews, rules, audit }[s.page](s);
+  return { overview, catalog, assistant, plan, registration, record, supervisor, reviews, rules, audit }[s.page](s);
 }

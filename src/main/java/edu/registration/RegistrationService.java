@@ -459,6 +459,51 @@ final class RegistrationService {
     }
 
     /**
+     * Lists the supervisor directory (available supervisors first) with the calling student's ten latest matches.
+     *
+     * <b>Ensures:</b> read-only.
+     *
+     * @param token bearer token of a student
+     * @return immutable snapshot
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} if the caller is not a student
+     */
+    SupervisorDesk supervisorDesk(String token) {
+        return run(token, "SUPERVISORS", (session, now) -> {
+            String student = session.student(null, MATCH_SUPERVISOR).student().id();
+            return new SupervisorDesk(session.supervisors().stream().sorted(Comparator.comparing(item -> !item.available())).toList(),
+                session.supervisorMatches(student).stream()
+                    .sorted(Comparator.comparing((SupervisorMatch item) -> Instant.parse(item.timestamp())).reversed()).limit(10).toList());
+        });
+    }
+
+    /**
+     * Stores a verified supervisor comparison for the calling student.
+     *
+     * <p><b>Requires:</b> {@code advice} passed {@link SupervisorMatcher#verified} for {@code available}.
+     * <b>Ensures:</b> the match and its audit entry are saved together. The audit entry omits the thesis text.
+     *
+     * @param token bearer token of a student
+     * @param thesis title and description that were compared
+     * @param advice verified comparison
+     * @param available supervisors that were compared
+     * @return the stored match
+     * @throws Fault {@code UNAUTHENTICATED} for a bad token, {@code FORBIDDEN} if the caller is not a student
+     */
+    SupervisorMatch saveSupervisorMatch(String token, SupervisorMatcher.Thesis thesis, SupervisorMatcher.Advice advice, List<Supervisor> available) {
+        return run(token, "SUPERVISOR_MATCH", (session, now) -> {
+            String student = session.student(null, MATCH_SUPERVISOR).student().id();
+            Map<String, Supervisor> byId = available.stream().collect(Collectors.toMap(Supervisor::id, item -> item));
+            var ranking = advice.assessments().stream()
+                .map(item -> new SupervisorFit(item.supervisorId(), byId.get(item.supervisorId()).name(), item.score(), item.reason())).toList();
+            var match = new SupervisorMatch(identifier(), student, thesis.title(), thesis.description(), byId.get(advice.supervisorId()),
+                advice.reasoning(), ranking, advice.model(), now.toString());
+            session.saveSupervisorMatch(match);
+            session.audit(student, "SUPERVISOR_MATCH", "", advice.supervisorId(), List.of(), Map.of("match", match.id(), "model", advice.model()), now, null);
+            return match;
+        });
+    }
+
+    /**
      * Summarizes a student's registrations, waitlist positions, credits and notices.
      *
      * <b>Ensures:</b> read-only.

@@ -6,11 +6,12 @@ const dialog = document.querySelector("#overlay");
 const toastStack = document.querySelector("#toast");
 const tokenKey = "meridian.session";
 const defaultFilters = () => ({ q: "", department: "", day: "", offset: 0 });
+const emptyMatch = () => ({ title: "", description: "", pending: false, error: "", shown: "" });
 const state = {
   token: "", actor: null, profiles: [], account: null, page: "overview", term: "DEMO", target: "", department: "CS",
   terms: [], items: new Map(), plan: [], data: {}, menu: false, pending: false, error: "",
   allOrNone: false, planCheck: null, loginError: "", filters: defaultFilters(), chat: [], chatPending: false,
-  auditOffset: 0, reviewFilter: "OPEN", ruleChoice: "", notificationsSeen: false
+  auditOffset: 0, reviewFilter: "OPEN", ruleChoice: "", notificationsSeen: false, match: emptyMatch()
 };
 let requestVersion = 0;
 let modalVersion = 0;
@@ -91,6 +92,7 @@ function saveToken(token) {
 function allowed(page) {
   if (["overview", "catalog", "assistant", "audit"].includes(page)) return true;
   if (page === "plan") return view.canPlan(state);
+  if (page === "supervisor") return own();
   if (["registration", "record"].includes(page)) return role() !== "SYS_ADMIN";
   if (page === "reviews") return ["ADVISOR", "BRANCH_OFFICER", "DEPT_ADMIN"].includes(role());
   return page === "rules" && ["DEPT_ADMIN", "SYS_ADMIN"].includes(role());
@@ -188,6 +190,10 @@ async function loadPage({ focus = false } = {}) {
       const transcript = await api("/api/transcript", { query, token: session });
       if (version !== requestVersion) return;
       state.data.transcript = transcript;
+    } else if (page === "supervisor") {
+      const desk = await api("/api/supervisors", { token: session });
+      if (version !== requestVersion) return;
+      state.data.desk = desk;
     } else if (page === "reviews") {
       const reviews = await api("/api/reviews", { token: session });
       if (version !== requestVersion) return;
@@ -263,7 +269,7 @@ function logout(message = "") {
   Object.assign(state, {
     token: "", actor: null, account: null, plan: [], page: "overview", filters: defaultFilters(), data: {}, chat: [],
     planCheck: null, allOrNone: false, chatPending: false, menu: false, error: "", pending: false,
-    loginError: message, notificationsSeen: false, auditOffset: 0, ruleChoice: ""
+    loginError: message, notificationsSeen: false, auditOffset: 0, ruleChoice: "", match: emptyMatch()
   });
   saveToken("");
   setHash("overview");
@@ -346,6 +352,40 @@ async function ask(input) {
       }
     }
   }
+}
+
+async function findSupervisor(title, description) {
+  if (state.match.pending) return;
+  const session = state.token;
+  const match = state.match = { title, description, pending: true, error: "", shown: "" };
+  paint();
+  try {
+    const result = await api("/api/supervisors/match", { body: { title, description }, token: session });
+    match.shown = result.id;
+    if (state.token === session && state.data.desk) {
+      state.data.desk.matches = [result, ...state.data.desk.matches.filter(item => item.id !== result.id)].slice(0, 10);
+    }
+  } catch (error) {
+    match.error = errorText(error);
+  } finally {
+    match.pending = false;
+    if (state.token === session) {
+      if (state.page === "supervisor" && !state.pending) {
+        paint();
+        if (match.shown) revealMatch();
+      } else announce(match.error || "Your supervisor match is ready.", Boolean(match.error));
+    }
+  }
+}
+
+function revealMatch() {
+  const result = root.querySelector("#match-result");
+  result?.focus({ preventScroll: true });
+  result?.scrollIntoView({ block: "start" });
+}
+
+function keepDraft(event) {
+  if (event.target.form?.dataset.form === "supervisor") state.match[event.target.name] = event.target.value;
 }
 
 async function checkPlan(button) {
@@ -553,6 +593,7 @@ const actions = {
   "decision-detail": id => explain(id, false),
   "audit-decision": id => explain(id, true),
   "assistant-example": id => ask(id),
+  "show-match": id => { state.match.shown = id; paint(); revealMatch(); },
   "review-task": id => reviewEntry(id, "review-task"),
   "request-review": id => reviewEntry(id, "request-review"),
   "direct-override": id => reviewEntry(id, "direct-override"),
@@ -630,6 +671,9 @@ async function submitForm(event) {
       case "assistant":
         await ask(data.text.trim());
         break;
+      case "supervisor":
+        await findSupervisor(data.title.trim(), data.description.trim());
+        break;
       case "department":
         state.department = data.department.trim().toUpperCase();
         state.ruleChoice = "";
@@ -681,6 +725,7 @@ async function submitForm(event) {
 
 document.addEventListener("click", handleClick);
 document.addEventListener("submit", submitForm);
+document.addEventListener("input", keepDraft);
 document.addEventListener("change", event => {
   const name = event.target.dataset.change;
   if (Object.hasOwn(changes, name)) changes[name](event.target.value, event.target);

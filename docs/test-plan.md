@@ -1,8 +1,9 @@
 # Test plan: equivalence partitioning, boundary values, test-first
 
 Run everything with `mvn clean verify` (assertions are enabled for tests; JaCoCo report in `target/site/jacoco/`).
-Latest result: **64 tests, 0 failures**; instruction coverage 81.8 %, branch coverage 63.2 % (JaCoCo, whole project including the
-browser portal and database adapter).
+Latest result: **91 tests, 0 failures**; instruction coverage 82.6 %, branch coverage 64.7 % (JaCoCo, whole project including the
+browser portal and database adapter). `PostgresIntegrationTest` repeats the 12 registration tests on a real PostgreSQL server that the
+build starts by itself, and adds 4 tests of its own.
 
 ## Test-first protocol
 
@@ -37,6 +38,13 @@ browser portal and database adapter).
 | | deep nesting | 300 parentheses | `deeplyNestedExpressionIsHandled` |
 | Prerequisite evaluation | met / unmet, AND / OR, grade boundary | 2.69 vs 2.7 | `prerequisitePartitionsAndGradeBoundary` |
 | Stream rules | approve / waitlist / hold / credit limit / low-CGPA review / unknown section / duplicate | credits 11 + 3 > 12 | `streamPolicyParsesAndEachRuleOutcomeIsExecuted` |
+| `SupervisorMatcher` | complete / incomplete / inconsistent model answers | score -1 and 101, tie, unknown, duplicate and full supervisors | `rejectsIncompleteOrInconsistentComparisons`, `retriesAnUnusableAnswerOnceThenFails` |
+| | input length, role, missing key | title 201, description 39 and 4001 | `validatesInputRoleAndConfigurationBeforeCallingTheModel` |
+| `OpenRouterAdvisor` | request content, HTTP errors, errors inside a 200 reply | 401, 402, 403, 404, 429, 500 | `sendsOnlyTheThesisAndAvailableProfiles`, `reportsServiceFailuresWithoutRetryingOrLeakingDetails` |
+| Shared database | two servers, one database | same session and data on both, one winner for the last seat | `twoServersShareSessionsDataAndTheLastSeat` |
+| | restart before / at the reset age | 23 h keeps data, 24 h seeds again | `dataSurvivesARestartUntilTheResetAge` |
+| | request role attempts to change the audit log or grades | permission denied | `requestRoleCannotRewriteTheAuditLogOrGrades` |
+| Account tokens | with / without a secret | stable / random | `accountTokensAreStableOnlyWithASecret` |
 | Event validation | empty id, negative credits, NaN and > 4 CGPA | 4.5 and NaN rejected | `invalidEventsAndConfigurationAreRejected` |
 | Immutability | each DTO copies and freezes collections | mutate-after-construct | `ImmutabilityTest` (6 tests) |
 

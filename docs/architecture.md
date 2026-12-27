@@ -17,9 +17,14 @@ classDiagram
     Portal --> AgentController
     Portal --> RegistrationService
     AgentController --> RegistrationService
+    Portal --> SupervisorMatcher
+    SupervisorMatcher --> RegistrationService
+    SupervisorMatcher --> Advisor
+    OpenRouterAdvisor ..|> Advisor
     RegistrationService --> Repository
     H2Repository ..|> Repository
     H2Repository --> SeatLedger
+    H2Repository --> PostgresPool
     RegistrationService --> Eligibility
     Eligibility --> RuleEngine
     Eligibility --> Prerequisites
@@ -73,7 +78,13 @@ sequenceDiagram
 | Confirmation | Random opaque token digest bound to principal, subject, action, phase and section selection or registration. | Must be explicitly acknowledged and still unexpired; consume it once, in the same transaction as the write. |
 | Audit | Independent append-only insert, with principal, scope subject, action, policy version, reason codes and time. | The runtime account can read and insert entries. It has no UPDATE or DELETE grant on the audit table. |
 
-Decision, score, policy and audit records are snapshots. Collection-valued fields are copied. The repository owns SQL and schema mappings. It refreshes the role and role permissions on each request and enforces ownership, advisee and departmental scopes before exposing records. Instructors can see specifically assigned consent evidence. Capacity changes and promotions identify affected students only inside the store and audit. The fallback schema has placeholder Phase B tables and a generic scorer; no supervisor matching service is registered.
+Decision, score, policy and audit records are snapshots. Collection-valued fields are copied. The repository owns SQL and schema mappings. It refreshes the role and role permissions on each request and enforces ownership, advisee and departmental scopes before exposing records. Instructors can see specifically assigned consent evidence. Capacity changes and promotions identify affected students only inside the store and audit. The remaining placeholder Phase B tables are unused.
+
+## Supervisor matching
+
+`SupervisorMatcher` reads the available supervisors in one short transaction, calls the `Advisor` with no transaction open, and stores the verified result and its audit entry in a second transaction. `OpenRouterAdvisor` is the only class that knows the OpenRouter API. It sends a list of models for OpenRouter to try in order and asks for a JSON schema. Free models often ignore the schema, so `SupervisorMatcher.verified` checks every answer. Its postcondition is that the ranking covers the available supervisors exactly once and starts with the selected, top-scoring supervisor.
+
+The `professors` table mirrors `supervisors.json` and reloads on each start. `supervision_matches` keeps a snapshot of the selected supervisor, so later directory edits do not change past results. A student can run one match at a time, and at most eight run at once to keep REST workers free.
 
 ## Traversal and policy (C-05, C-08, C-09)
 
@@ -83,7 +94,9 @@ An AND/OR traversal descends a finite tree. Expanding a required course's prereq
 
 ## Threads and transactions (C-10, C-11)
 
-A bounded blocking queue feeds 24 REST workers. A short H2 transaction acquires a single coordinator row before reading the current registration snapshot. This deliberately serializes the seeded prototype's store operations so requests touching multiple sections, reviews and waitlist promotion use one lock order. There are no nested locks or network calls while the transaction is open. The last-seat guarantee also lives in the conditional UPDATE and occupancy constraint. The state and audit writes share the commit. Optional recommendation generation runs afterward and returns an unavailable message if it fails. The notification insert uses a savepoint so a failed insert can roll back independently of the enrollment.
+A bounded blocking queue feeds 24 REST workers. A short database transaction acquires a single coordinator row before reading the current registration snapshot. This deliberately serializes the seeded prototype's store operations so requests touching multiple sections, reviews and waitlist promotion use one lock order. There are no nested locks or network calls while the transaction is open. The last-seat guarantee also lives in the conditional UPDATE and occupancy constraint. The state and audit writes share the commit. Optional recommendation generation runs afterward and returns an unavailable message if it fails. The notification insert uses a savepoint so a failed insert can roll back independently of the enrollment.
+
+When `DATABASE_URL` is set, `H2Repository.openShared` stores the same tables in PostgreSQL through `PostgresPool`. The coordinator row then orders transactions from every running server, so the last-seat guarantee holds across copies. Each request transaction switches to a role that can only add audit entries. An advisory lock lets one starting server create and seed the tables while the others wait.
 
 FIFO waitlist order uses the request insertion sequence, with eligibility checked again before promotion. A withdrawn and later waitlisted registration receives a new queue position. The production adapter can partition transaction locks after defining a consistent student/section lock order.
 

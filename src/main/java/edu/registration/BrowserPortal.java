@@ -37,8 +37,11 @@ final class BrowserPortal {
         "/assets/manrope.woff2", new Asset("manrope.woff2", "font/woff2"),
         "/assets/inter.woff2", new Asset("inter.woff2", "font/woff2"));
     private final Map<String, String> demoTokens;
+    private final boolean hosted;
 
-    BrowserPortal(Path demoTokenFile) throws IOException {
+    /** @param hosted true to accept demo sign-in from the site's own HTTPS origin, not only from this machine */
+    BrowserPortal(Path demoTokenFile, boolean hosted) throws IOException {
+        this.hosted = hosted;
         if (demoTokenFile == null) {
             demoTokens = Map.of();
             return;
@@ -83,8 +86,8 @@ final class BrowserPortal {
         if (demoTokens.isEmpty()) throw Fault.missing("route");
         String host = exchange.getRequestHeaders().getFirst("Host");
         String origin = exchange.getRequestHeaders().getFirst("Origin");
-        if (host == null || !host.matches("(?:127\\.0\\.0\\.1|localhost)(?::[0-9]{1,5})?")
-                || !("http://" + host).equals(origin)) {
+        boolean local = host != null && host.matches("(?:127\\.0\\.0\\.1|localhost)(?::[0-9]{1,5})?") && ("http://" + host).equals(origin);
+        if (!local && !(hosted && host != null && ("https://" + host).equals(origin))) {
             throw Fault.forbidden("LOCAL_DEMO_SIGN_IN");
         }
         String token = id == null ? null : demoTokens.get(id);

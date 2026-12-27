@@ -64,6 +64,25 @@ final class Settings {
         }
     }
 
+    /**
+     * Reads the OPENROUTER_* settings from the environment and an optional {@code KEY=value} file.
+     * Environment variables win. Blank values count as unset, so an untouched template leaves the feature off.
+     */
+    static Map<String, String> openRouter(Map<String, String> environment, Path file) {
+        Map<String, String> values = new LinkedHashMap<>();
+        if (Files.isRegularFile(file)) {
+            try {
+                for (String line : Files.readString(file).replace("\uFEFF", "").split("\\R")) {
+                    String[] pair = line.strip().split("=", 2);
+                    if (pair.length == 2) values.put(pair[0].strip(), pair[1].strip().replaceAll("^([\"'])(.*)\\1$", "$2"));
+                }
+            } catch (IOException error) { throw new IllegalStateException("Could not read " + file + ". Save it as UTF-8 text.", error); }
+        }
+        environment.forEach((name, value) -> { if (!value.isBlank()) values.put(name, value.strip()); });
+        values.entrySet().removeIf(entry -> !entry.getKey().startsWith("OPENROUTER_") || entry.getValue().isBlank());
+        return Map.copyOf(values);
+    }
+
     static double unit(double value) {
         if (!Double.isFinite(value) || value < 0 || value > 1) throw new IllegalArgumentException("Expected a value from 0 to 1");
         return value;

@@ -46,11 +46,14 @@ final class Seed {
     }
 
     static Map<String, String> populate(Writer rows, Instant now) {
+        return populate(rows, now, System.getenv("REGISTRATION_TOKEN_SECRET"));
+    }
+    static Map<String, String> populate(Writer rows, Instant now, String secret) {
         Map<String, String> tokens = new LinkedHashMap<>();
         for (int number = 1; number <= 110; number++) {
             String id = "S%03d".formatted(number);
             String dept = number == 20 ? "DATA" : "CS";
-            actor(rows, tokens, id, Role.STUDENT, dept);
+            actor(rows, secret, tokens, id, Role.STUDENT, dept);
             Map<String, Double> transcript = switch (number) {
                 case 5 -> Map.of("DS501", 3.7, "CS510", 3.0);
                 case 14 -> Map.of("CS501", 3.7);
@@ -65,11 +68,11 @@ final class Seed {
                 : Set.of("ai", "data", "research"), number == 14 ? Set.of("FEE") : Set.of());
             rows.save("student", id, student);
         }
-        actor(rows, tokens, "B001", Role.BRANCH_OFFICER, "CS");
-        actor(rows, tokens, "A001", Role.ADVISOR, "CS");
-        actor(rows, tokens, "A002", Role.ADVISOR, "DATA");
-        actor(rows, tokens, "D001", Role.DEPT_ADMIN, "CS");
-        actor(rows, tokens, "X001", Role.SYS_ADMIN, "OPS");
+        actor(rows, secret, tokens, "B001", Role.BRANCH_OFFICER, "CS");
+        actor(rows, secret, tokens, "A001", Role.ADVISOR, "CS");
+        actor(rows, secret, tokens, "A002", Role.ADVISOR, "DATA");
+        actor(rows, secret, tokens, "D001", Role.DEPT_ADMIN, "CS");
+        actor(rows, secret, tokens, "X001", Role.SYS_ADMIN, "OPS");
 
         permission(rows, Role.STUDENT, Scope.SELF, READ_ELIGIBILITY, SUBMIT, RECOMMEND, STATUS, TRANSCRIPT, WITHDRAW, REQUEST_OVERRIDE, AUDIT);
         permission(rows, Role.BRANCH_OFFICER, Scope.ALL, READ_ELIGIBILITY, SUBMIT, RECOMMEND, STATUS, TRANSCRIPT, WITHDRAW, REVIEW, AUDIT);
@@ -159,6 +162,21 @@ final class Seed {
         return tokens;
     }
 
+    /** Loads the supervisor directory and lets students use it. REGISTRATION_SUPERVISORS can name a replacement JSON file. */
+    static void supervisors(Writer rows) {
+        String override = System.getenv("REGISTRATION_SUPERVISORS");
+        List<Supervisor> directory;
+        try {
+            directory = List.of(Json.read(override == null || override.isBlank() ? resource("/supervisors.json")
+                : java.nio.file.Files.readString(java.nio.file.Path.of(override)), Supervisor[].class));
+        } catch (IOException | IllegalArgumentException error) { throw new IllegalStateException("Cannot read the supervisor directory", error); }
+        if (directory.stream().map(Supervisor::id).distinct().count() != directory.size()) {
+            throw new IllegalStateException("Supervisor IDs must be unique");
+        }
+        for (Supervisor supervisor : directory) rows.save("professor", supervisor.id(), supervisor);
+        permission(rows, Role.STUDENT, Scope.SELF, MATCH_SUPERVISOR);
+    }
+
     static Offering offering(String code, String term, int capacity, int enrolled, boolean waitlist, String day, int start, int end, String instructor) {
         return new Offering(code + "-" + term + "-A", code, term, "A", instructor, "ACTIVE", waitlist, new Slot(Set.of(day), start, end),
             capacity, enrolled);
@@ -189,8 +207,17 @@ final class Seed {
         var decision = new Decision(offering, code, Status.APPROVED, List.of(), List.of(), List.of(), BASELINE.version(), "", id);
         rows.save("registration", id, new Registration(id, student, TERM, offering, decision, now.toString(), order, "seed"));
     }
-    private static void actor(Writer rows, Map<String, String> tokens, String id, Role role, String department) {
-        String token = token();
+    /** With a secret, the same account always gets the same token, so sessions survive a restart that rebuilds the database. */
+    static String accountToken(String id, String secret) {
+        if (secret == null || secret.isBlank()) return token();
+        try {
+            var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(id.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.GeneralSecurityException error) { throw new IllegalStateException(error); }
+    }
+    private static void actor(Writer rows, String secret, Map<String, String> tokens, String id, Role role, String department) {
+        String token = accountToken(id, secret);
         tokens.put(id, token);
         String hash = H2Repository.digest(token);
         rows.save("actor", hash, new Actor(id, role, department, hash));
